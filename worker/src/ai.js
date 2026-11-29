@@ -160,3 +160,16 @@ export function cleanNoteDraft(raw, sections) {
   }
   return out;
 }
+
+/** 依內容挑最適合的範本（只能從清單裡挑，沒適合的就 null） */
+export async function aiPickTemplate(env, dbLabel, text, templates) {
+  if (!templates.length) return null;
+  const names = templates.map((t) => t.name);
+  const prompt = `幫使用者替一筆要存進 Notion「${dbLabel}」的資料挑範本。
+內容：「${String(text).slice(0, 2000)}」
+可用範本：${JSON.stringify(names)}
+請回傳 JSON：{"template": 最適合的範本名稱（必須和清單完全一樣）, 都不適合就 null}`;
+  const r = await askGemini(env, prompt, { timeout: 12000, maxTokens: 100 });
+  const hit = templates.find((t) => t.name === r?.template);
+  return hit ? hit.id : null;
+}

@@ -22,7 +22,7 @@ docs/（GitHub Pages，main 分支）──Bearer 通行證──► worker/（C
 - **三個資料庫**：`NOTES_DS`＝工作專案規劃 新版（分頁「專案庫」）、`TASKS_DS`＝所有任務清單（「任務庫」）、`KNOWLEDGE_DS`＝知識庫。都是 Secrets。
 - **欄位白名單**：`worker/src/fields.js` 的 `DBS`。只有列出的欄位能寫入；選項由 `/api/fields` 即時讀 Notion。
 - **範本**：`/api/templates`、`/api/template-values`（只能讀該資料庫自己的範本）。用範本建頁時 Notion 背景套用，等內容出現再 append 區塊。
-- **專案庫／任務庫範本內容**（`worker/src/templatefill.js`）：`/api/template-outline` 用 `slotsOf` 把範本第一層分段、找格子（text/todo/code/bookmark/image/video）；送出時 `content:[{heading, slots:[值或 null]}]`，建好頁面後 `fillTemplate` 依同名段落、同序號格子刪掉原區塊並在原位置放新的（null＝不動）。前端預設分頁是任務庫。
+- **專案庫／任務庫範本內容**（`worker/src/templatefill.js`）：`/api/template-outline` 用 `slotsOf` 把範本第一層分段、找格子（text/todo/code/bookmark/image/video）；送出時 `content:[{heading, slots:[值或 null]}]`，建好頁面後 `fillTemplate` 依同名段落、同序號格子刪掉原區塊並在原位置放新的（null＝不動）。前端預設分頁是任務庫。AI 挑範本：`/api/ai/template`（`aiPickTemplate`，只接受清單裡的名稱），前端在下一步時呼叫，使用者手動選過（`tplManual`，`isTrusted` 事件）就不換。
 - **確認卡優先順序**：使用者手動 > AI 建議 > 影片自動資料 > 範本預設 > APP 預設。前端 `applyAi` 會先 `await tplJobs[db]`，避免範本晚到洗掉資料。
 - **AI**（`worker/src/ai.js`）：Gemini 經轉送站，`thinkingBudget: 0`、8 秒逾時（aiSuggest 20 秒）、主／備用模型。只從現有選項挑（`filterSuggestions`）。失敗或額度用完回 `notice`，退回規則版（`when.js`）。`AI_SIMULATE_QUOTA="1"` 可模擬額度用完（測完要改回，不要 commit）。
 - **影片**（`worker/src/video.js`）：YouTube 用 oEmbed＋watch 頁；Threads 用 og 標籤（通路選項名稱是小寫 `threads`）；IG 用 og 標籤，拿不到內文改抓 `embed/captioned/`。作者＝影片發布者；上傳日期＝傳進 APP 的那天（台灣時間）。內文只給 AI 取標題，**不存進 Notion**。

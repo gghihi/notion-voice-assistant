@@ -7,7 +7,7 @@ import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange } from './notes.js';
 import { detect, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { parseWhen, twIso } from './when.js';
-import { aiTask, aiSuggest, aiNotice, aiWriteNote, cleanNoteDraft } from './ai.js';
+import { aiTask, aiSuggest, aiNotice, aiWriteNote, cleanNoteDraft, aiPickTemplate } from './ai.js';
 
 
 const store = (env) => env.STORE.get(env.STORE.idFromName('main'));
@@ -88,6 +88,21 @@ export default {
         if (tpl && Array.isArray(body.content)) { try { await fillTemplate(env, pageIdFromUrl(r.url), body.content); } catch (e) { console.log('fill', e.message); } }
         await remember(env, 'projects', (body.title && String(body.title).trim()) || text.split('\n')[0], r.url);
         return json(r, 200, h);
+      }
+      if (url.pathname === '/api/ai/template' && req.method === 'POST') {
+        // AI 依內容挑範本
+        const body = await readJson(req);
+        const db = body?.db;
+        const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 2000) : '';
+        if (!DBS[db] || !text) return json({ error: '資料不完整' }, 400, h);
+        const label = { projects: '專案庫', tasks: '任務庫', knowledge: '知識庫' }[db];
+        try {
+          const templates = await listTemplates(env, env[DBS[db].env]);
+          return json({ templateId: await aiPickTemplate(env, label, text, templates) }, 200, h);
+        } catch (e) {
+          if (e.kind) return json({ templateId: null, notice: aiNotice(e) }, 200, h);
+          throw e;
+        }
       }
       if (url.pathname === '/api/ai/suggest' && req.method === 'POST') {
         const body = await readJson(req);

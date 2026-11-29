@@ -1035,13 +1035,14 @@ $('noteNextBtn').onclick = () => {
   panel('projects'); loadTemplates('projects').then(() => { if (!tplContent.projects) loadTplContent('projects'); });
   msg('選好欄位後按「確認送出」');
   const typed = $('noteTitle').value;
+  aiPickTemplate('projects', text);
   aiSuggest('projects', text, (t) => { if ($('noteTitle').value === typed) $('noteTitle').value = t; });
 };
 $('saveBtn').onclick = async () => {
   const text = $('text').value.trim();
   if (!text) return msg('先寫點東西吧');
   $('saveBtn').disabled = true; msg(tplWait('projects'));
-  try { const content = await collectTplContent('projects'); const r = await api('/api/note', { content, text, title: $('noteTitle').value, props: panels.projects ? panels.projects.collect() : undefined, templateId: $('tpl-projects').value }); $('text').value = ''; $('noteForm').hidden = true; lastAi.projects = {}; panels.projects?.reset(); loadTplContent('projects'); msg('✅ 已存到「專案庫」'); askOpen(r.url, '專案庫'); }
+  try { const content = await collectTplContent('projects'); const r = await api('/api/note', { content, text, title: $('noteTitle').value, props: panels.projects ? panels.projects.collect() : undefined, templateId: $('tpl-projects').value }); $('text').value = ''; $('noteForm').hidden = true; tplManual.projects = false; aiTag('projects', false); lastAi.projects = {}; panels.projects?.reset(); loadTplContent('projects'); msg('✅ 已存到「專案庫」'); askOpen(r.url, '專案庫'); }
   catch (e) { msg(e.message); }
   finally { $('saveBtn').disabled = false; }
 };
@@ -1097,7 +1098,9 @@ $('parseBtn').onclick = async () => {
   msg('讀取中…');
   try {
     if (aiEnabled()) msg('✨ AI 理解中…');
+    const pick = aiPickTemplate('tasks', text);
     const r = await api('/api/schedule/parse', { text, ai: aiEnabled() });
+    await pick;
     $('planTitle').value = r.title;
     $('planAt').value = r.at ? toLocalInput(r.at) : '';
     $('planForm').hidden = false;
@@ -1116,7 +1119,7 @@ $('planSaveBtn').onclick = async () => {
   try {
     const content = await collectTplContent('tasks');
     const r = await api('/api/schedule', { content, title: $('planTitle').value, at, remind: before >= 0, remindBefore: Math.max(before, 0), props: panel('tasks').collect(), templateId: $('tpl-tasks').value });
-    lastAi.tasks = {}; panel('tasks').reset(); loadTplContent('tasks');
+    tplManual.tasks = false; aiTag('tasks', false); lastAi.tasks = {}; panel('tasks').reset(); loadTplContent('tasks');
     $('planText').value = ''; $('planForm').hidden = true;
     msg('✅ 已存到「任務庫」' + (before >= 0 ? '，時間到會通知你' : ''));
     askOpen(r.url, '任務庫');
@@ -1162,6 +1165,7 @@ $('videoPreviewBtn').onclick = async () => {
     // 先等範本預設值套好，再填影片資料，才不會被範本洗掉
     const kp = panel('knowledge'); await kp.ready;
     await loadTemplates('knowledge'); await tplJobs.knowledge;
+    await aiPickTemplate('knowledge', [r.title && '標題：' + r.title, r.author && '作者：' + r.author, r.platform, r.caption && '內文：' + r.caption.slice(0, 800)].filter(Boolean).join('\n'));
     kp.reset();
     lastAi.knowledge = {}; videoAuto = r; fillVideoAuto();
     const shownTitle = $('videoTitle').value;
@@ -1221,7 +1225,29 @@ async function applyTemplate(db) {
     const p = panel(db); for (const [k, v] of Object.entries(lastAi[db] || {})) p.set(k, v); // AI 建議也補回來（以 AI 為準）
   }
 }
-['projects', 'tasks', 'knowledge'].forEach((db) => { $('tpl-' + db).onchange = () => { tplJobs[db] = applyTemplate(db); if (db !== 'knowledge') loadTplContent(db); }; });
+['projects', 'tasks', 'knowledge'].forEach((db) => { $('tpl-' + db).onchange = (e) => {
+  if (e?.isTrusted) { tplManual[db] = true; aiTag(db, false); } // 自己選過，AI 就不再換
+  tplJobs[db] = applyTemplate(db); if (db !== 'knowledge') loadTplContent(db);
+}; });
+// ===== AI 依內容挑範本（手動選過就不動） =====
+const tplManual = {};
+function aiTag(db, on) {
+  const label = $('tpl-' + db).closest('label');
+  let tag = label.querySelector('.ai-tag');
+  if (!tag) { tag = document.createElement('span'); tag.className = 'ai-tag'; tag.textContent = '✨ AI 選的'; label.firstChild.after(tag); }
+  tag.hidden = !on;
+}
+async function aiPickTemplate(db, text) {
+  if (!aiEnabled() || tplManual[db] || !text) return;
+  try {
+    await loadTemplates(db);
+    const { templateId } = await api('/api/ai/template', { db, text });
+    if (!templateId || tplManual[db] || $('tpl-' + db).value === templateId) { if (templateId) aiTag(db, true); return; }
+    $('tpl-' + db).value = templateId; aiTag(db, true);
+    tplJobs[db] = applyTemplate(db); if (db !== 'knowledge') loadTplContent(db);
+    await tplJobs[db];
+  } catch { /* AI 挑不出來就維持原本的範本 */ }
+}
 
 const tplWait = (db) => ($('tpl-' + db).value ? '存檔中…（套用範本約需 5 秒）' : '存檔中…');
 
@@ -1229,7 +1255,7 @@ $('videoSaveBtn').onclick = async () => {
   $('videoSaveBtn').disabled = true; msg(tplWait('knowledge'));
   try {
     const r = await api('/api/video', { url: $('videoUrl').value.trim(), title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value });
-    $('videoForm').hidden = true; $('videoUrl').value = ''; videoAuto = null; lastAi.knowledge = {};
+    $('videoForm').hidden = true; $('videoUrl').value = ''; tplManual.knowledge = false; aiTag('knowledge', false); videoAuto = null; lastAi.knowledge = {};
     askOpen(r.url, '知識庫');
     msg('✅ 已存到「知識庫」');
   } catch (e) { msg(e.message); }

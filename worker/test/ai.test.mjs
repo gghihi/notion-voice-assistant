@@ -47,3 +47,11 @@ test('AI 撰寫：YouTube 交給 Gemini 看影片、草稿只留正確格式', a
   assert.deepEqual(d.B[0], { kind: 'qa', q: '問？', a: '答', links: [] });
   assert.deepEqual(d.C, { text: '心得' });
 });
+
+import { aiPickTemplate } from '../src/ai.js';
+test('AI 挑範本：只接受清單裡的名稱', async () => {
+  const tpls = [{ id: 'a', name: '出去玩模板' }, { id: 'b', name: '繳房租' }];
+  assert.equal(await aiPickTemplate(reply({ template: '出去玩模板' }), '任務庫', '明天去爬山', tpls), 'a');
+  assert.equal(await aiPickTemplate(reply({ template: '亂編的' }), '任務庫', 'x', tpls), null);
+  assert.equal(await aiPickTemplate(reply({}), '任務庫', 'x', []), null);
+});
