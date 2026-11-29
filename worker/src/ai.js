@@ -104,7 +104,8 @@ export async function aiSuggest(env, db, text, fields, now = Date.now(), opts = 
 請回傳 JSON：{${cfg.wantTitle ? '"title": 標題（25 字內）, ' : ''}${dateKey ? `"${dateKey}": 內容提到的日期（YYYY-MM-DD，沒提到就 null）, ` : ''}${keys}}
 ${cfg.wantTitle ? (db === 'knowledge' ? '標題規則：依影片內文的重點，寫一個讓人一看就知道在講什麼的標題，不要照抄開頭、不要 hashtag。例：內文在講「AI 做的網站常見的 12 種被攻擊方式與檢查清單」→「AI 做的網站常見的 12 個資安漏洞」。' : TITLE_RULE) + '\n' : ''}分類只能從下列選項挑，不要自己發明；不確定就留空。
 ${optionsText(fields, cfg.allow)}`;
-  const r = await askGemini(env, prompt);
+  // 知識庫要從幾百個關鍵字裡挑、還要讀整篇內文取標題，給它多一點時間
+  const r = await askGemini(env, prompt, { timeout: 20000, maxTokens: 800 });
   const props = filterSuggestions(r, fields, cfg.allow);
   if (dateKey && typeof r?.[dateKey] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r[dateKey])) props[dateKey] = r[dateKey];
   return {
