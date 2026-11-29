@@ -783,6 +783,94 @@ async function loadOrganize() {
   catch (e) { $('orgList').innerHTML = ''; msg(e.message); }
 }
 
+// ===== 專案庫／任務庫的「範本內容」：依範本裡的格子（段落、待辦清單、程式碼、書籤、圖片、影片）產生填寫欄位 =====
+const tplContent = { projects: null, tasks: null };
+async function loadTplContent(db) {
+  const box = $('tplc-' + db); if (!box) return;
+  const id = $('tpl-' + db).value;
+  tplContent[db] = null; box.hidden = true; box.innerHTML = '';
+  if (!id) return;
+  try {
+    const { sections } = await api(`/api/template-outline?db=${db}&id=${encodeURIComponent(id)}`);
+    if ($('tpl-' + db).value !== id) return;
+    // 每個格子記下範本原本的值，沒改就不動 Notion
+    tplContent[db] = sections.map((sec) => ({ heading: sec.heading, slots: sec.slots.map((sl) => ({ ...sl, orig: JSON.stringify(slotValue(sl)), images: [] })) }));
+    renderTplContent(db);
+  } catch { /* 讀不到範本格式就不顯示 */ }
+}
+function slotValue(sl) {
+  if (sl.kind === 'todo') return (sl.items || []).map((i) => ({ text: i.text, checked: !!i.checked }));
+  if (sl.kind === 'bookmark' || sl.kind === 'video') return sl.url || '';
+  if (sl.kind === 'image') return (sl.images || []).length;
+  return sl.text || '';
+}
+function renderTplContent(db) {
+  const box = $('tplc-' + db), secs = tplContent[db];
+  box.innerHTML = '';
+  if (!secs || !secs.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const head = document.createElement('div'); head.className = 'tplc-head'; head.textContent = '📄 範本內容（照範本格式填，不填的保持範本原樣）';
+  box.append(head);
+  const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+  for (const sec of secs) {
+    const wrap = el('div', 'tplc-sec'); wrap.append(el('b', '', sec.heading));
+    for (const sl of sec.slots) {
+      if (sl.kind === 'text') { const t = el('textarea'); t.rows = 2; t.value = sl.text || ''; t.placeholder = `寫進「${sec.heading}」`; t.oninput = () => { sl.text = t.value; }; wrap.append(t); }
+      else if (sl.kind === 'code') { const t = el('textarea', 'code-box'); t.rows = 3; t.value = sl.text || ''; t.placeholder = `${(sl.lang || '純文字').toUpperCase()}（程式碼／文案）`; t.oninput = () => { sl.text = t.value; }; wrap.append(el('span', 'tplc-lang', sl.lang || 'plain text'), t); }
+      else if (sl.kind === 'bookmark' || sl.kind === 'video') { const i = el('input'); i.type = 'url'; i.value = sl.url || ''; i.placeholder = sl.kind === 'video' ? '🎬 影片網址（YouTube 等）' : '🔖 網址'; i.oninput = () => { sl.url = i.value.trim(); }; wrap.append(i); }
+      else if (sl.kind === 'todo') {
+        sl.items ||= [];
+        const list = el('div', 'todo-list');
+        const paint = () => {
+          list.innerHTML = '';
+          sl.items.forEach((it, k) => {
+            const row = el('div', 'todo-row');
+            const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!it.checked; cb.onchange = () => { it.checked = cb.checked; };
+            const tx = el('input'); tx.value = it.text || ''; tx.placeholder = '項目'; tx.oninput = () => { it.text = tx.value; };
+            row.append(cb, tx, smallBtn('✕', () => { sl.items.splice(k, 1); paint(); }, 'del-inline'));
+            list.append(row);
+          });
+          list.append(smallBtn('＋ 項目', () => { sl.items.push({ text: '', checked: false }); paint(); list.querySelector('.todo-row:last-of-type input:not([type=checkbox])')?.focus(); }, 'add-btn tiny'));
+        };
+        paint(); wrap.append(list);
+      } else if (sl.kind === 'image') {
+        const imgs = el('div', 'imgs');
+        const pick = el('input'); pick.type = 'file'; pick.accept = 'image/*'; pick.hidden = true;
+        const paint = () => {
+          imgs.innerHTML = '';
+          sl.images.forEach((im, k) => { const f = el('figure', 'img-item'); const p2 = el('img'); p2.src = im.data; f.append(p2, smallBtn('✕', () => { sl.images.splice(k, 1); paint(); }, 'del-mini')); imgs.append(f); });
+          imgs.append(smallBtn('＋ 圖片', () => pick.click(), 'add-btn tiny'), pick);
+        };
+        pick.onchange = async () => { const f = pick.files[0]; pick.value = ''; if (!f) return; try { sl.images.push({ data: (await prepareImage(f, false)).data }); paint(); } catch (e) { msg(e.message); } };
+        paint(); wrap.append(imgs);
+      }
+    }
+    box.append(wrap);
+  }
+}
+// 送出前：只送有改的格子；圖片先上傳
+async function collectTplContent(db) {
+  const secs = tplContent[db];
+  if (!secs || !$('tpl-' + db).value) return undefined;
+  const out = [];
+  for (const sec of secs) {
+    let any = false;
+    const slots = [];
+    for (const sl of sec.slots) {
+      const v = slotValue(sl);
+      if (JSON.stringify(v) === sl.orig) { slots.push(null); continue; }
+      any = true;
+      if (sl.kind === 'image') {
+        const ups = [];
+        for (const im of sl.images) { msg('上傳圖片…'); ups.push({ uploadId: (await api('/api/upload', { dataUrl: im.data })).uploadId }); }
+        slots.push(ups);
+      } else slots.push(v);
+    }
+    if (any) out.push({ heading: sec.heading, slots });
+  }
+  return out;
+}
+
 // ===== 公佈欄 =====
 const DB_LABEL = { projects: '📁 專案庫', tasks: '✅ 任務庫', knowledge: '📚 知識庫' };
 let boardItems = [];
@@ -898,7 +986,7 @@ $('digestSwitch').onclick = () => { digest.on = !digest.on; setSwitch('digestSwi
 $('aiSwitch').onclick = () => { try { localStorage.setItem('ai', aiEnabled() ? '0' : '1'); } catch {} paintSettings(); };
 $('askSwitch').onclick = () => { try { localStorage.setItem('askOpen', askEnabled() ? '0' : '1'); } catch {} paintSettings(); };
 paintSettings();
-document.body.dataset.tab = 'note';
+document.body.dataset.tab = 'plan'; // 一打開就是任務庫
 
 function getToken() { try { return localStorage.getItem('token'); } catch { return null; } }
 function setToken(t) { try { t ? localStorage.setItem('token', t) : localStorage.removeItem('token'); } catch {} }
@@ -944,7 +1032,7 @@ $('noteNextBtn').onclick = () => {
   $('noteTitle').value = text.split('\n')[0].slice(0, 40);
   $('noteForm').hidden = false;
   lastAi.projects = {};
-  panel('projects'); loadTemplates('projects');
+  panel('projects'); loadTemplates('projects').then(() => { if (!tplContent.projects) loadTplContent('projects'); });
   msg('選好欄位後按「確認送出」');
   const typed = $('noteTitle').value;
   aiSuggest('projects', text, (t) => { if ($('noteTitle').value === typed) $('noteTitle').value = t; });
@@ -953,7 +1041,7 @@ $('saveBtn').onclick = async () => {
   const text = $('text').value.trim();
   if (!text) return msg('先寫點東西吧');
   $('saveBtn').disabled = true; msg(tplWait('projects'));
-  try { const r = await api('/api/note', { text, title: $('noteTitle').value, props: panels.projects ? panels.projects.collect() : undefined, templateId: $('tpl-projects').value }); $('text').value = ''; $('noteForm').hidden = true; lastAi.projects = {}; panels.projects?.reset(); msg('✅ 已存到「專案庫」'); askOpen(r.url, '專案庫'); }
+  try { const content = await collectTplContent('projects'); const r = await api('/api/note', { content, text, title: $('noteTitle').value, props: panels.projects ? panels.projects.collect() : undefined, templateId: $('tpl-projects').value }); $('text').value = ''; $('noteForm').hidden = true; lastAi.projects = {}; panels.projects?.reset(); loadTplContent('projects'); msg('✅ 已存到「專案庫」'); askOpen(r.url, '專案庫'); }
   catch (e) { msg(e.message); }
   finally { $('saveBtn').disabled = false; }
 };
@@ -1013,7 +1101,7 @@ $('parseBtn').onclick = async () => {
     $('planTitle').value = r.title;
     $('planAt').value = r.at ? toLocalInput(r.at) : '';
     $('planForm').hidden = false;
-    panel('tasks'); await loadTemplates('tasks');
+    panel('tasks'); await loadTemplates('tasks'); if (!tplContent.tasks) loadTplContent('tasks');
     if (r.props && Object.keys(r.props).length) await applyAi('tasks', r.props);
     aiNote('tasks', !aiEnabled() ? '' : r.notice ? '🤖 ' + r.notice : r.ai ? '✨ AI 幫你看懂了：' + ['要做什麼', r.at && '時間', ...Object.keys(r.props || {})].filter(Boolean).join('、') + '（都可以改）' : '', r.notice ? 'warn' : 'ok');
     msg(r.at ? '選好欄位後按「確認送出」' : '沒聽出時間，請在「時間」欄自己選');
@@ -1026,8 +1114,9 @@ $('planSaveBtn').onclick = async () => {
   const before = Number($('planBefore').value);
   $('planSaveBtn').disabled = true; msg(tplWait('tasks'));
   try {
-    const r = await api('/api/schedule', { title: $('planTitle').value, at, remind: before >= 0, remindBefore: Math.max(before, 0), props: panel('tasks').collect(), templateId: $('tpl-tasks').value });
-    lastAi.tasks = {}; panel('tasks').reset();
+    const content = await collectTplContent('tasks');
+    const r = await api('/api/schedule', { content, title: $('planTitle').value, at, remind: before >= 0, remindBefore: Math.max(before, 0), props: panel('tasks').collect(), templateId: $('tpl-tasks').value });
+    lastAi.tasks = {}; panel('tasks').reset(); loadTplContent('tasks');
     $('planText').value = ''; $('planForm').hidden = true;
     msg('✅ 已存到「任務庫」' + (before >= 0 ? '，時間到會通知你' : ''));
     askOpen(r.url, '任務庫');
@@ -1132,7 +1221,7 @@ async function applyTemplate(db) {
     const p = panel(db); for (const [k, v] of Object.entries(lastAi[db] || {})) p.set(k, v); // AI 建議也補回來（以 AI 為準）
   }
 }
-['projects', 'tasks', 'knowledge'].forEach((db) => { $('tpl-' + db).onchange = () => { tplJobs[db] = applyTemplate(db); }; });
+['projects', 'tasks', 'knowledge'].forEach((db) => { $('tpl-' + db).onchange = () => { tplJobs[db] = applyTemplate(db); if (db !== 'knowledge') loadTplContent(db); }; });
 
 const tplWait = (db) => ($('tpl-' + db).value ? '存檔中…（套用範本約需 5 秒）' : '存檔中…');
 
@@ -1157,7 +1246,7 @@ $('videoSaveBtn').onclick = async () => {
   if (getToken()) $('videoPreviewBtn').click();
 })();
 
-if (getToken()) loadTemplates('projects');
+if (getToken()) { loadTemplates('tasks'); loadTemplates('projects'); }
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 show();

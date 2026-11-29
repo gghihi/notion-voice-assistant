@@ -3,6 +3,7 @@ import { checkPassword, issueToken, verifyToken } from './auth.js';
 import { checkDataSources, createNote, createTask, createPage, listTemplates, createPageWithTemplate, getDataSource, searchPages, getPage, pageTitle, pageIdFromUrl, trashPage, updatePageProps, appendBlocks, paragraphs, uploadImage, listChildren, insertAfter, outlineOf, sectionEnd, sectionAnchor, itemBlocks, getBlock } from './notion.js';
 import { DBS, describe, toNotionProps, fromNotionProps } from './fields.js';
 import { STATUS_TO_NOTION } from './organize.js';
+import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange } from './notes.js';
 import { detect, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { parseWhen, twIso } from './when.js';
@@ -84,6 +85,7 @@ export default {
         const tpl = await checkTemplate(env, 'projects', body.templateId);
         if (tpl === false) return json({ error: '找不到這個範本，請重新整理' }, 400, h);
         const r = await createNote(env, text, toNotionProps('projects', body.props), tpl, body.title);
+        if (tpl && Array.isArray(body.content)) { try { await fillTemplate(env, pageIdFromUrl(r.url), body.content); } catch (e) { console.log('fill', e.message); } }
         await remember(env, 'projects', (body.title && String(body.title).trim()) || text.split('\n')[0], r.url);
         return json(r, 200, h);
       }
@@ -328,6 +330,7 @@ export default {
         const tpl = await checkTemplate(env, 'tasks', body.templateId);
         if (tpl === false) return json({ error: '找不到這個範本，請重新整理' }, 400, h);
         const page = await createTask(env, title, twIso(at), toNotionProps('tasks', body.props), tpl);
+        if (tpl && Array.isArray(body.content)) { try { await fillTemplate(env, pageIdFromUrl(page.url), body.content); } catch (e) { console.log('fill', e.message); } }
         if (body?.remind !== false) await store(env).addReminder({ title, remindAt: at - before * 60000, eventAt: at, pageUrl: page.url });
         await remember(env, 'tasks', title, page.url);
         return json(page, 200, h);
@@ -357,6 +360,14 @@ export default {
           }));
         }
         return json({ values }, 200, h);
+      }
+      if (url.pathname === '/api/template-outline' && req.method === 'GET') {
+        // 範本裡有哪些格子（給專案庫／任務庫的確認卡用）；只能讀該資料庫自己的範本
+        const db = url.searchParams.get('db');
+        const id = url.searchParams.get('id') || '';
+        if (!DBS[db]) return json({ error: '沒有這個資料庫' }, 400, h);
+        if (!(await listTemplates(env, env[DBS[db].env])).some((t) => t.id === id)) return json({ error: '找不到這個範本' }, 400, h);
+        return json({ sections: publicOutline(slotsOf(await listChildren(env, id))) }, 200, h);
       }
       if (url.pathname === '/api/relation-search' && req.method === 'POST') {
         const body = await readJson(req);

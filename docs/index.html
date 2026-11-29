@@ -34,13 +34,13 @@
 
   <section id="app" hidden>
     <div class="tabs">
-      <button class="tab on" data-tab="note">📁 專案庫</button>
-      <button class="tab" data-tab="plan">✅ 任務庫</button>
+      <button class="tab" data-tab="note">📁 專案庫</button>
+      <button class="tab on" data-tab="plan">✅ 任務庫</button>
       <button class="tab" data-tab="video">📚 知識庫</button>
       <button class="tab" data-tab="org">🗂️ 整理庫</button>
     </div>
 
-    <div id="tab-note">
+    <div id="tab-note" hidden>
       <label class="tpl step">① 選資料庫範本<select id="tpl-projects"><option value="">不用範本</option></select></label>
       <textarea id="text" rows="6" placeholder="專案點子或規劃，打字或按麥克風用說的"></textarea>
       <div class="row">
@@ -51,11 +51,12 @@
         <p class="ai-note" id="ai-projects" hidden></p>
         <label>標題<input id="noteTitle"></label>
         <div class="fields" id="fields-projects"></div>
+        <div class="tpl-content" id="tplc-projects" hidden></div>
         <button id="saveBtn">確認送出</button>
       </div>
     </div>
 
-    <div id="tab-plan" hidden>
+    <div id="tab-plan">
       <label class="tpl step">① 選資料庫範本<select id="tpl-tasks"><option value="">不用範本</option></select></label>
       <textarea id="planText" rows="3" placeholder="例如：明天下午3點開會、2分鐘後提醒我喝水"></textarea>
       <div class="row">
@@ -77,6 +78,7 @@
           </select>
         </label>
         <div class="fields" id="fields-tasks"></div>
+        <div class="tpl-content" id="tplc-tasks" hidden></div>
         <button id="planSaveBtn">確認送出</button>
       </div>
     </div>

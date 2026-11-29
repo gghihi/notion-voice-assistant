@@ -53,7 +53,7 @@ export async function checkDataSources(env) {
 }
 
 // 快速筆記 → 工作專案規劃 新版，專案狀態預設「點子階段」
-export async function createNote(env, text, extra = {}, templateId, title) {
+export async function createNote(env, text, extra = {}, templateId, title, skipBody = false) {
   const body = {
     parent: { type: 'data_source_id', data_source_id: env.NOTES_DS },
     properties: {
@@ -63,7 +63,7 @@ export async function createNote(env, text, extra = {}, templateId, title) {
     },
     children: paragraphs(text),
   };
-  if (templateId) return createPageWithTemplate(env, body, templateId);
+  if (templateId) return createPageWithTemplate(env, skipBody ? { ...body, children: [] } : body, templateId);
   const page = await call(env, '/pages', 'POST', body);
   return { url: page.url };
 }
