@@ -1205,7 +1205,8 @@ async function previewBook(q) {
   try { b = await api('/api/book/preview', { q }); } catch (e) { msg('😢 ' + e.message); b = { title: q, authors: [] }; } // 查不到就用打的書名，自己填
   $('videoTitle').value = b.title || q;
   $('videoThumb').classList.add('book');
-  $('videoThumb').hidden = !b.thumbnail; if (b.thumbnail) { $('videoThumb').onerror = () => { $('videoThumb').hidden = true; }; $('videoThumb').src = b.thumbnail; } // 圖片載不到就藏起來，不顯示破圖
+  const coverSrc = b.coverData || b.thumbnail; // 優先用後端抓好的圖
+  $('videoThumb').hidden = !coverSrc; if (coverSrc) { $('videoThumb').onerror = () => { $('videoThumb').hidden = true; }; $('videoThumb').src = coverSrc; } // 圖片載不到就藏起來，不顯示破圖
   $('videoMeta').textContent = ['📖 書', b.store && '來自' + b.store, b.authors?.length && '作者：' + b.authors.join('、'), b.publishedDate && '出版：' + b.publishedDate, b.isbn && 'ISBN ' + b.isbn].filter(Boolean).join('　');
   $('videoForm').hidden = false;
   const kp = panel('knowledge'); await kp.ready;
@@ -1310,8 +1311,10 @@ const tplWait = (db) => ($('tpl-' + db).value ? '存檔中…（套用範本約�
 $('videoSaveBtn').onclick = async () => {
   $('videoSaveBtn').disabled = true; msg(tplWait('knowledge'));
   try {
+    let coverUploadId = '';
+    if (kKind === 'book' && videoAuto?.coverData) { try { msg('上傳封面…'); coverUploadId = (await api('/api/upload', { dataUrl: videoAuto.coverData })).uploadId; } catch { /* 上傳失敗就用網址 */ } }
     const r = kKind === 'book'
-      ? await api('/api/book', { title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value, cover: videoAuto?.thumbnail || '', link: videoAuto?.link || '' })
+      ? await api('/api/book', { title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value, cover: videoAuto?.thumbnail || '', coverUploadId, link: videoAuto?.link || '' })
       : await api('/api/video', { url: $('videoUrl').value.trim(), title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value });
     $('videoForm').hidden = true; $('videoUrl').value = ''; tplManual.knowledge = false; aiTag('knowledge', false); videoAuto = null; lastAi.knowledge = {};
     askOpen(r.url, '知識庫');

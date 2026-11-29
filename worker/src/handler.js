@@ -3,7 +3,7 @@ import { checkPassword, issueToken, verifyToken } from './auth.js';
 import { checkDataSources, createNote, createTask, createPage, listTemplates, createPageWithTemplate, getDataSource, searchPages, getPage, pageTitle, pageIdFromUrl, trashPage, updatePageProps, appendBlocks, paragraphs, uploadImage, listChildren, insertAfter, outlineOf, sectionEnd, sectionAnchor, itemBlocks, getBlock } from './notion.js';
 import { DBS, describe, toNotionProps, fromNotionProps } from './fields.js';
 import { STATUS_TO_NOTION } from './organize.js';
-import { lookupBook, lookupBookUrl, buildBookPage } from './book.js';
+import { lookupBook, lookupBookUrl, buildBookPage, fetchCover } from './book.js';
 import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange } from './notes.js';
 import { detect, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
@@ -356,6 +356,7 @@ export default {
         const link = (q.match(/https?:\/\/\S+/) || [])[0];
         const b = await (link ? lookupBookUrl(link) : lookupBook(q)).catch((e) => ({ error: e.message })); // 貼網路書店連結就讀那一頁
         if (!b) return json({ error: '請輸入書名或 ISBN' }, 400, h);
+        if (b.thumbnail) b.coverData = await fetchCover(b.thumbnail);
         return json(b, b.error ? 404 : 200, h);
       }
       if (url.pathname === '/api/book' && req.method === 'POST') {
@@ -365,7 +366,8 @@ export default {
         if (!title) return json({ error: '請填書名' }, 400, h);
         const props = toNotionProps('knowledge', body.props);
         if (typeof body.link === 'string' && /^https:\/\//.test(body.link) && !props.相關連結) props.相關連結 = { url: body.link.slice(0, 1900) }; // 網路書店連結存進相關連結
-        const page = buildBookPage(env, title, props, body.cover);
+        const UUIDRE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+        const page = buildBookPage(env, title, props, body.cover, UUIDRE.test(body.coverUploadId || '') ? body.coverUploadId : null);
         let r;
         if (typeof body.templateId === 'string' && body.templateId) {
           if (!(await listTemplates(env, env.KNOWLEDGE_DS)).some((t) => t.id === body.templateId)) return json({ error: '找不到這個範本，請重新整理' }, 400, h);

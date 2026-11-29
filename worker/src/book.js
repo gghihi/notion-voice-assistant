@@ -21,13 +21,14 @@ export async function lookupBook(q, fetchImpl = fetch) {
 }
 
 /** 書的 Notion 頁面：書名＋（使用者在確認卡選的欄位）＋封面 */
-export function buildBookPage(env, title, props, cover) {
+export function buildBookPage(env, title, props, cover, coverUploadId) {
   const page = {
     parent: { type: 'data_source_id', data_source_id: env.KNOWLEDGE_DS },
     properties: { Name: { title: [{ type: 'text', text: { content: String(title || '未命名的書').slice(0, 200) } }] }, 知識庫性質: { select: { name: '書' } }, ...props },
     children: [],
   };
-  if (cover && /^https:\/\//.test(cover)) page.cover = { type: 'external', external: { url: cover } };
+  if (coverUploadId) page.cover = { type: 'file_upload', file_upload: { id: coverUploadId } }; // 封面已上傳到 Notion
+  else if (cover && /^https:\/\//.test(cover)) page.cover = { type: 'external', external: { url: cover } };
   return page;
 }
 
@@ -69,4 +70,18 @@ export async function lookupBookUrl(url, fetchImpl = fetch) {
   }
   if (!title) return { error: '讀不到這個連結的書，可以改輸入書名或 ISBN', store };
   return { title: title.slice(0, 200), authors, publishedDate, thumbnail: /^https:\/\//.test(thumbnail || '') ? thumbnail : null, description: description.slice(0, 1500), isbn: isbn || null, store, link: url.split('?')[0] };
+}
+
+/** 封面先由後端抓下來（避開防盜連），回傳 data:image/... 給 APP 顯示、存檔時上傳到 Notion */
+export async function fetchCover(url, fetchImpl = fetch) {
+  if (!/^https:\/\//.test(url || '')) return null;
+  try {
+    const r = await fetchImpl(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; notion-voice-assistant)', Accept: 'image/*' } });
+    const type = (r.headers?.get?.('Content-Type') || '').split(';')[0];
+    if (!r.ok || !/^image\/(jpeg|png|webp|gif)$/.test(type)) return null;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    if (!buf.length || buf.length > 1_500_000) return null;
+    let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    return `data:${type};base64,` + btoa(bin);
+  } catch { return null; }
 }

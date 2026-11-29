@@ -39,3 +39,13 @@ test('讀不到頁面時用 ISBN 以外的方式回報', async () => {
   const b = await lookupBookUrl('https://www.books.com.tw/products/1', async () => ({ ok: false, status: 403 }));
   assert.match(b.error, /讀不到/);
 });
+
+import { fetchCover } from '../src/book.js';
+test('封面：後端抓圖轉成 data URL；不是圖片就不要', async () => {
+  const ok = await fetchCover('https://im1.book.com.tw/x.jpg', async () => ({ ok: true, headers: { get: () => 'image/jpeg' }, arrayBuffer: async () => new Uint8Array([255, 216]).buffer }));
+  assert.equal(ok, 'data:image/jpeg;base64,/9g=');
+  assert.equal(await fetchCover('https://x/y', async () => ({ ok: true, headers: { get: () => 'text/html' }, arrayBuffer: async () => new ArrayBuffer(1) })), null);
+  assert.equal(await fetchCover('http://insecure', async () => ({})), null);
+  const p = buildBookPage({ KNOWLEDGE_DS: 'ds' }, '書', {}, 'https://img', '12345678-1234-1234-1234-123456789abc');
+  assert.equal(p.cover.type, 'file_upload');
+});
