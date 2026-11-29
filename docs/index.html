@@ -103,7 +103,7 @@
         <div><b id="orgDoing">0</b><span>整理中</span></div>
         <div><b id="orgDone">0</b><span>已完成</span></div>
       </div>
-      <p class="hint">最近 7 天存進知識庫的內容。狀態跟著 Notion 的「觀看性質」和「Done」走；每天晚上 10 點，如果還有沒整理完的，會提醒你一次。7 天後從這裡消失，Notion 裡照樣保留。</p>
+      <p class="hint">最近 7 天存進知識庫的內容。🔴 還沒整理＝只存進來、APP 和 Notion 都沒動過；🟡 整理中＝在 APP 打開過、或在 Notion 改過；🟢 已完成＝打勾 Done 或觀看性質是完成。每天在設定的時間（預設晚上 10 點）提醒你沒整理完的。7 天後從這裡消失，Notion 裡照樣保留。</p>
       <div id="orgList"></div>
     </div>
 
@@ -118,6 +118,7 @@
     <div class="set-row"><span>🤖 AI 小幫手</span><button class="switch" id="aiSwitch" type="button" role="switch" aria-checked="true"><i></i></button></div>
     <div class="set-row"><span>📖 存好後詢問打開 Notion</span><button class="switch" id="askSwitch" type="button" role="switch" aria-checked="true"><i></i></button></div>
     <div class="set-group app-only">
+      <div class="set-row"><span>🗂️ 整理提醒</span><span class="set-inline"><input type="time" id="digestTime" value="22:00"><button class="switch" id="digestSwitch" type="button" role="switch" aria-checked="true"><i></i></button></span></div>
       <div class="set-row"><span>🔔 提醒通知</span><button class="pill" id="pushBtn" type="button">開啟</button></div>
       <div class="set-row"><span>📨 測試通知</span><button class="pill" id="pushTestBtn" type="button">送一則</button></div>
       <div class="set-row"><span>🔗 Notion 連線</span><button class="pill" id="checkBtn" type="button">檢查</button></div>

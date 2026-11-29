@@ -30,3 +30,9 @@ CREATE TABLE organize (
   url TEXT,
   saved_at INTEGER NOT NULL
 );
+-- 整理庫的附加紀錄：在 APP 打開過的時間、手動改回「還沒整理」的時間
+CREATE TABLE organize_meta (
+  id INTEGER PRIMARY KEY,
+  opened_at INTEGER,
+  reset_at INTEGER
+);

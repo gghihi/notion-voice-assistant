@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import { statusOf, nextTenPm, digestMessage } from '../src/organize.js';
 
 test('整理狀態判斷', () => {
+  const saved = Date.parse('2026-11-29T10:00:00Z');
+  const pg = (edited, watch = '想看') => ({ last_edited_time: edited, properties: { 觀看性質: { select: { name: watch } } } });
+  assert.equal(statusOf(pg('2026-11-29T10:01:00Z'), {}, saved), 'todo'); // 存進來時 APP 自己的修改不算
+  assert.equal(statusOf(pg('2026-11-29T12:00:00Z'), {}, saved), 'doing'); // 在 Notion 改過
+  assert.equal(statusOf(pg('2026-11-29T10:01:00Z'), { opened_at: saved + 5000 }, saved), 'doing'); // APP 打開過
+  assert.equal(statusOf(pg('2026-11-29T12:00:00Z'), { opened_at: saved + 5000, reset_at: Date.parse('2026-11-29T12:00:30Z') }, saved), 'todo'); // 手動改回
   assert.equal(statusOf({ properties: { 觀看性質: { select: { name: '想看' } } } }), 'todo');
   assert.equal(statusOf({ properties: {} }), 'todo');
   assert.equal(statusOf({ properties: { 觀看性質: { select: { name: '作筆記/做作業' } } } }), 'doing');

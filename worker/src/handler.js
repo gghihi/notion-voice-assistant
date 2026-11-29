@@ -224,6 +224,21 @@ export default {
         const ext = m[1].split('/')[1].replace('jpeg', 'jpg');
         return json({ uploadId: await uploadImage(env, bytes, m[1], `note-${Date.now()}.${ext}`) }, 200, h);
       }
+      if (url.pathname === '/api/organize/opened' && req.method === 'POST') {
+        // 在 APP 打開過（寫筆記、點標題進 Notion）→ 算「整理中」
+        const body = await readJson(req);
+        if (await store(env).getOrganize(body?.id)) await store(env).markOpened(body.id);
+        return json({ ok: true }, 200, h);
+      }
+      if (url.pathname === '/api/settings/digest') {
+        if (req.method === 'GET') return json(await store(env).digestSetting(), 200, h);
+        if (req.method === 'POST') {
+          const b = await readJson(req);
+          const hh = Number(b?.h), mm = Number(b?.m);
+          if (!Number.isInteger(hh) || hh < 0 || hh > 23 || !Number.isInteger(mm) || mm < 0 || mm > 59) return json({ error: '時間不正確' }, 400, h);
+          return json(await store(env).setDigestSetting({ h: hh, m: mm, on: b.on !== false }), 200, h);
+        }
+      }
       if (url.pathname === '/api/organize/delete' && req.method === 'POST') {
         // 刪掉整理庫的一筆：Notion 那一頁放進垃圾桶（30 天內可救回），整理庫和公佈欄都移除
         const body = await readJson(req);
@@ -246,6 +261,7 @@ export default {
         if (!fields.some((f) => f.name === '觀看性質')) delete props.觀看性質;
         try { await updatePageProps(env, pid, props); }
         catch (e) { if (e.status !== 400) throw e; delete props.Done; await updatePageProps(env, pid, props); } // 沒有 Done 欄位就只改觀看性質
+        if (body.status === 'todo') await store(env).markReset(body.id); // 手動改回「還沒整理」，之前的打開紀錄不算
         return json({ ok: true }, 200, h);
       }
       if (url.pathname === '/api/board' && req.method === 'GET') {

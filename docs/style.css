@@ -362,3 +362,5 @@ body[data-tab="org"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 .crop-actions { display:grid; grid-template-columns:1fr 1fr 1.4fr; gap:10px; padding:12px 16px calc(14px + env(safe-area-inset-bottom)); }
 .crop-actions .pill { padding:11px 6px; }
 .crop-btn { justify-self:start; }
+.set-inline { display:flex; gap:10px; align-items:center; }
+.set-inline input[type="time"] { width:auto; padding:5px 8px; font-size:15px; box-shadow:none; }

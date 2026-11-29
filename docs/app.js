@@ -112,6 +112,7 @@ function paintOrganize() {
       const row = document.createElement('div'); row.className = 'org-item';
       const title = document.createElement('a'); title.className = 'org-title'; title.textContent = it.title;
       if (it.url && /^https:\/\/([\w-]+\.)?notion\.(so|com|site)\//.test(it.url)) { title.href = it.url; title.target = '_blank'; title.rel = 'noopener'; }
+      title.addEventListener('click', () => { api('/api/organize/opened', { id: it.id }).catch(() => {}); if (it.status === 'todo') { it.status = 'doing'; setTimeout(paintOrganize, 300); } });
       const meta = document.createElement('span'); meta.className = 'org-meta';
       meta.textContent = (isToday(it.savedAt) ? '今天 ' : fmtDate(it.savedAt).split(' ')[0] + ' ') + `· 剩 ${daysLeft(it.savedAt)} 天`;
       const seg = document.createElement('div'); seg.className = 'seg';
@@ -172,6 +173,8 @@ function updateCount() {
 }
 async function openNote(it) {
   noteItem = it; noteSections = [];
+  api('/api/organize/opened', { id: it.id }).catch(() => {}); // 打開過就算「整理中」
+  if (it.status === 'todo') { it.status = 'doing'; }
   $('noteFor').textContent = '📚 ' + it.title; $('noteFor').href = it.url || '#';
   const d = readDraft(it.id);
   $('noteText').value = d.other || '';
@@ -863,7 +866,7 @@ function paintSettings() {
 }
 function openSettings(open) {
   $('settings').hidden = !open; $('sheetBg').hidden = !open;
-  if (open) paintSettings();
+  if (open) { paintSettings(); loadDigest(); }
 }
 $('settingsBtn').onclick = () => openSettings(true);
 $('settingsClose').onclick = () => openSettings(false);
@@ -876,6 +879,22 @@ $('themeSwitch').onclick = () => {
 };
 $('sfxSwitch').onclick = () => { Sound.setSfx(!Sound.sfx); paintSettings(); };
 $('bgmSwitch').onclick = () => { Sound.setBgm(!Sound.bgm); paintSettings(); };
+// 整理提醒時間（存在後端，因為提醒是後端在發）
+let digest = { h: 22, m: 0, on: true };
+async function loadDigest() {
+  if (!getToken()) return;
+  try { digest = await api('/api/settings/digest'); } catch {}
+  $('digestTime').value = `${String(digest.h).padStart(2, '0')}:${String(digest.m).padStart(2, '0')}`;
+  setSwitch('digestSwitch', digest.on);
+}
+async function saveDigest() {
+  const [h, m] = ($('digestTime').value || '22:00').split(':').map(Number);
+  try { digest = await api('/api/settings/digest', { h, m, on: digest.on }); msg(digest.on ? `🗂️ 每天 ${$('digestTime').value} 提醒沒整理完的知識` : '🗂️ 整理提醒已關閉'); }
+  catch (e) { msg(e.message); }
+}
+$('digestTime').onchange = saveDigest;
+$('digestSwitch').onclick = () => { digest.on = !digest.on; setSwitch('digestSwitch', digest.on); saveDigest(); };
+
 $('aiSwitch').onclick = () => { try { localStorage.setItem('ai', aiEnabled() ? '0' : '1'); } catch {} paintSettings(); };
 $('askSwitch').onclick = () => { try { localStorage.setItem('askOpen', askEnabled() ? '0' : '1'); } catch {} paintSettings(); };
 paintSettings();
