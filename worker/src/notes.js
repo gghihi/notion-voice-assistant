@@ -3,7 +3,7 @@ import { listChildren, itemBlocks, paragraphs, insertAfter, sectionAnchor, secti
 
 const plain = (rt) => (rt || []).map((t) => t.plain_text || t.text?.content || '').join('');
 // 段落名稱 → 範本按鈕種類（大綱→重點；回顧／問題→一般問題）
-export const presetOf = (sec) => (!sec.hasButton ? null : /大綱/.test(sec.text) ? 'point' : /回顧|問題/.test(sec.text) ? 'qa' : null);
+export const presetOf = (sec) => (!sec.hasButton ? null : /大綱|摘要|文獻/.test(sec.text) ? 'point' : /回顧|問題/.test(sec.text) ? 'qa' : null);
 
 /** 這一段（一般標題）底下的區塊範圍（不含標題本身、到下一個同級以上標題為止） */
 export function sectionRange(blocks, headingId) {
@@ -44,8 +44,9 @@ export async function readSection(env, blocks, sec) {
     const items = [];
     for (const b of range.filter((x) => x.type === 'heading_2' && x.heading_2.is_toggleable)) {
       const kids = await listChildren(env, b.id);
-      const subs = []; let locked = false;
+      const subs = []; let locked = false, summary = '';
       for (const k of kids) {
+        if (k.type === 'callout' && !k.has_children && !summary) { summary = plain(k.callout.rich_text).replace(/^\s*總結\s*[:：]\s*/, ''); continue; }
         if (k.type === 'heading_3' && k.heading_3.is_toggleable) {
           const r = k.has_children ? await readKids(env, k.id) : { text: '', links: [], locked: false };
           if (r.locked) locked = true;
@@ -54,7 +55,7 @@ export async function readSection(env, blocks, sec) {
           subs.push(sub);
         } else if (k.type !== 'unsupported' && k.type !== 'button') locked = true; // 按鈕（副重點按鈕）可以忽略
       }
-      items.push({ bid: b.id, kind: 'point', title: plain(b.heading_2.rich_text), subs, locked });
+      items.push({ bid: b.id, kind: 'point', title: plain(b.heading_2.rich_text), summary, subs, locked });
     }
     return { preset, items };
   }
@@ -72,6 +73,8 @@ export async function readSection(env, blocks, sec) {
     return { preset: null, text: r.text, paraIds: r.ids };
   }
   const paras = range.filter((x) => x.type === 'paragraph' && !x.has_children);
+  // 只放收合清單的段落（例如書筆記的「快速回顧」）：每個收合清單自己就是一格，這個標題不用另外寫
+  if (!paras.length && range.some((x) => x.type === 'toggle')) return { preset: null, container: true };
   return { preset: null, text: paras.map((p) => plain(p.paragraph.rich_text)).join('\n').replace(/^\n+|\n+$/g, ''), paraIds: paras.map((p) => p.id) };
 }
 

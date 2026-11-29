@@ -1,6 +1,6 @@
 // 欄位選擇器：依 Notion 資料庫的設定，自動產生下拉選單、標籤、日期、關聯搜尋。
 // 用法：const panel = FieldPanel('knowledge', 容器);  await panel.ready;  panel.set('作者', ['某人']);  panel.collect()
-window.FieldPanel = function FieldPanel(db, box, baseDefaults = {}) {
+window.FieldPanel = function FieldPanel(db, box, baseDefaults = {}, rules = {}) {
   let defaults = { ...baseDefaults };
   const values = {};
   const setters = {};
@@ -82,23 +82,34 @@ window.FieldPanel = function FieldPanel(db, box, baseDefaults = {}) {
     return label;
   }
 
+  // 依目前的值決定哪些欄位要顯示（例如「知識庫性質＝書」才顯示書的欄位）
+  function applyVis() {
+    for (const lab of box.querySelectorAll('label[data-name]')) {
+      const rule = rules[lab.dataset.name];
+      lab.hidden = rule ? !rule(values) : false;
+    }
+  }
   const ready = (async () => {
     box.textContent = '讀取欄位中…';
     try {
       const { fields } = await api('/api/fields?db=' + db);
       box.innerHTML = '';
-      for (const f of fields) { const n = build(f); if (n) box.append(n); }
+      for (const f of fields) { const n = build(f); if (n) { n.dataset.name = f.name; box.append(n); } }
+      box.addEventListener('change', applyVis); box.addEventListener('click', () => setTimeout(applyVis, 0));
       for (const [k, v] of Object.entries(defaults)) setters[k]?.(v);
     } catch (e) { box.textContent = '欄位讀取失敗：' + e.message; }
   })();
 
   return {
     ready,
-    set(name, v) { setters[name]?.(v); },
+    set(name, v) { setters[name]?.(v); applyVis(); },
     options(name) { return optionLists[name] || []; },
     // 套用範本的預設值（範本有填的蓋過 APP 預設），然後重設畫面
     async useTemplate(tplValues) { await ready; defaults = tplValues ? { ...tplValues } : { ...baseDefaults }; this.reset(); },
-    reset() { for (const k of Object.keys(setters)) setters[k](defaults[k]); },
-    collect() { const out = {}; for (const [k, v] of Object.entries(values)) if (Array.isArray(v) ? v.length : v) out[k] = v; return out; },
+    reset() { for (const k of Object.keys(setters)) setters[k](defaults[k]); applyVis(); },
+    collect() { // 藏起來的欄位不送出
+      const hidden = new Set([...box.querySelectorAll('label[data-name][hidden]')].map((l) => l.dataset.name));
+      const out = {}; for (const [k, v] of Object.entries(values)) if (!hidden.has(k) && (Array.isArray(v) ? v.length : v)) out[k] = v; return out;
+    },
   };
 };

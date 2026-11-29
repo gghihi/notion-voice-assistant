@@ -3,6 +3,7 @@ import { checkPassword, issueToken, verifyToken } from './auth.js';
 import { checkDataSources, createNote, createTask, createPage, listTemplates, createPageWithTemplate, getDataSource, searchPages, getPage, pageTitle, pageIdFromUrl, trashPage, updatePageProps, appendBlocks, paragraphs, uploadImage, listChildren, insertAfter, outlineOf, sectionEnd, sectionAnchor, itemBlocks, getBlock } from './notion.js';
 import { DBS, describe, toNotionProps, fromNotionProps } from './fields.js';
 import { STATUS_TO_NOTION } from './organize.js';
+import { lookupBook, buildBookPage } from './book.js';
 import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange } from './notes.js';
 import { detect, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
@@ -349,6 +350,25 @@ export default {
         if (body?.remind !== false) await store(env).addReminder({ title, remindAt: at - before * 60000, eventAt: at, pageUrl: page.url });
         await remember(env, 'tasks', title, page.url);
         return json(page, 200, h);
+      }
+      if (url.pathname === '/api/book/preview' && req.method === 'POST') {
+        const b = await lookupBook((await readJson(req))?.q).catch((e) => ({ error: e.message }));
+        if (!b) return json({ error: '請輸入書名或 ISBN' }, 400, h);
+        return json(b, b.error ? 404 : 200, h);
+      }
+      if (url.pathname === '/api/book' && req.method === 'POST') {
+        // 存書：書名＋確認卡的欄位＋封面；可以套範本（例如書筆記模板）
+        const body = await readJson(req);
+        const title = typeof body?.title === 'string' ? body.title.trim() : '';
+        if (!title) return json({ error: '請填書名' }, 400, h);
+        const page = buildBookPage(env, title, toNotionProps('knowledge', body.props), body.cover);
+        let r;
+        if (typeof body.templateId === 'string' && body.templateId) {
+          if (!(await listTemplates(env, env.KNOWLEDGE_DS)).some((t) => t.id === body.templateId)) return json({ error: '找不到這個範本，請重新整理' }, 400, h);
+          r = await createPageWithTemplate(env, page, body.templateId);
+        } else r = await createPage(env, page);
+        await remember(env, 'knowledge', title, r.url);
+        return json(r, 200, h);
       }
       if (url.pathname === '/api/video/preview' && req.method === 'POST') {
         const v = await resolveShare(detect((await readJson(req))?.url));

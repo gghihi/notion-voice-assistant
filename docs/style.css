@@ -376,3 +376,11 @@ body[data-tab="org"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 .todo-row input[type="checkbox"] { width:22px; height:22px; flex:none; accent-color:var(--accent); }
 .todo-row input:not([type="checkbox"]) { flex:1; padding:7px 10px; }
 .ai-tag { margin-left:6px; padding:1px 8px; font-size:11px; font-weight:900; border:1.5px solid var(--ink); border-radius:999px; background:var(--yellow); color:#111; }
+.summary-box { background:#fbf0e2 !important; min-height:52px !important; }
+:root[data-theme="dark"] .summary-box { background:#3a2c1c !important; }
+.note-preview .pv-callout { background:#fbf0e2; border-radius:6px; padding:6px 10px; }
+.kind-seg { display:flex; margin:0 0 12px; border:2.5px solid var(--ink); border-radius:999px; overflow:hidden; box-shadow:var(--shadow-sm); }
+#app .kind-seg button { flex:1; border:0; border-radius:0; box-shadow:none; padding:8px 6px; background:var(--paper); color:var(--text); font-weight:900; font-size:15px; }
+#app .kind-seg button + button { border-left:2.5px solid var(--ink); }
+#app .kind-seg button.on { background:var(--accent); color:#fff; }
+.ai-tag { justify-self:start; }

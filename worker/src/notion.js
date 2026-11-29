@@ -251,8 +251,11 @@ export function itemBlocks(items) {
         if (s.code) kids.push({ object: 'block', type: 'code', code: { language: CODE_LANGS.includes(s.lang) ? s.lang : 'xml', rich_text: rt(s.code) } });
         return { object: 'block', type: 'heading_3', heading_3: { rich_text: rt(s.title || '副重點'), is_toggleable: true, children: kids } };
       });
-      if (!it.title && !subs.length) continue;
-      out.push({ object: 'block', type: 'heading_2', heading_2: { rich_text: rt(it.title || '重點'), is_toggleable: true, children: subs } });
+      const summary = typeof it.summary === 'string' ? it.summary.trim() : '';
+      if (!it.title && !subs.length && !summary) continue;
+      // 書筆記範本：重點裡先放一個「☀️ 總結」框
+      const kids = summary ? [{ object: 'block', type: 'callout', callout: { rich_text: rt('總結：' + summary), icon: { type: 'emoji', emoji: '☀️' } } }, ...subs] : subs;
+      out.push({ object: 'block', type: 'heading_2', heading_2: { rich_text: rt(it.title || '重點'), is_toggleable: true, children: kids } });
     } else if (it?.kind === 'qa') {
       const links = bookmarks(it.links), pics = images(it.images);
       if (!it.q && !it.a && !links.length && !pics.length) continue;

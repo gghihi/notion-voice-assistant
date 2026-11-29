@@ -152,7 +152,7 @@ let noteItem = null, noteSections = [], noteItems = {};
 let origItems = {}, origPlain = {}, origOrder = {};
 const strip = (x) => JSON.stringify({ ...x, bid: undefined, locked: undefined, dirty: undefined });
 // 範本按鈕的對照：段落名稱有「大綱」→ 重點按鈕；有「回顧」或「問題」→ 一般問題
-const presetOf = (sec) => sec.preset !== undefined ? sec.preset : (!sec.hasButton ? null : /大綱/.test(sec.text) ? 'point' : /回顧|問題/.test(sec.text) ? 'qa' : null);
+const presetOf = (sec) => sec.preset !== undefined ? sec.preset : (!sec.hasButton ? null : /大綱|摘要|文獻/.test(sec.text) ? 'point' : /回顧|問題/.test(sec.text) ? 'qa' : null);
 const draftKey = (id) => 'draft3-' + id;
 function readDraft(id) { try { return JSON.parse(localStorage.getItem(draftKey(id)) || '{}'); } catch { return {}; } }
 function saveDraft() {
@@ -224,6 +224,7 @@ function renderFields(secVals) {
   const box = $('noteFields'); box.innerHTML = '';
   for (const sec of noteSections) {
     if (/影片/.test(sec.text) && noteSrc) continue; // 「課程影片」那一段就用上面的播放器，不用再寫
+    if (sec.existing?.container) continue; // 底下都是收合清單的標題（例如快速回顧），每個收合清單自己一格
     const preset = presetOf(sec);
     if (preset) { box.append(buildPreset(sec, preset)); continue; }
     const wrap = document.createElement('label'); wrap.className = 'note-sec plain-sec'; wrap.hidden = true; // 一般段落改在 AI 模式填
@@ -537,7 +538,8 @@ function buildPreset(sec, kind) {
         };
         it.subs ||= [];
         paintSubs();
-        card.append(del, field('input', '重點標題', it.title, (v) => { it.title = v; }, 'point-title'), subs);
+        const sum = field('textarea', '☀️ 總結（可空白）', it.summary, (v) => { it.summary = v; }, 'summary-box');
+        card.append(del, field('input', '重點標題', it.title, (v) => { it.title = v; }, 'point-title'), sum, subs);
       }
       list.append(card);
     });
@@ -565,7 +567,7 @@ function setMode(ai) {
 let sectionNotes = {};
 function aiTargets() {
   const hasPlayer = !$('notePlayer').hidden;
-  const list = noteSections.filter((s2) => !(hasPlayer && /影片/.test(s2.text)));
+  const list = noteSections.filter((s2) => !(hasPlayer && /影片/.test(s2.text)) && !s2.existing?.container);
   return list.length ? list : [{ id: '_free', text: '筆記' }];
 }
 function renderVoiceList() {
@@ -611,6 +613,7 @@ function renderPreview() {
       } else {
         const d = document.createElement('details'); d.open = true; d.className = 'pv-point';
         d.append(add('summary', it.title || '重點'));
+        if (it.summary) d.append(add('p', '☀️ 總結：' + it.summary, 'pv-callout'));
         for (const sb of it.subs || []) {
           const d2 = document.createElement('details'); d2.open = true; d2.className = 'pv-sub';
           d2.append(add('summary', sb.title || '小重點'));
@@ -1051,7 +1054,12 @@ $('saveBtn').onclick = async () => {
 const panels = {};
 function panel(db) {
   const defaults = { projects: { 專案狀態: '點子階段' }, tasks: {}, knowledge: { 知識庫性質: '課堂筆記', 觀看性質: '想看' } }[db];
-  return (panels[db] ||= FieldPanel(db, $('fields-' + db), defaults));
+  const isBook = (v) => v['知識庫性質'] === '書';
+  const rules = db === 'knowledge' ? {
+    書筆記類別: isBook, 書的通路: isBook, 書的型態: isBook, 出版日期: isBook,
+    課堂筆記類別: (v) => !isBook(v), 課堂筆記通路: (v) => !isBook(v), 相關連結: (v) => !isBook(v),
+  } : {};
+  return (panels[db] ||= FieldPanel(db, $('fields-' + db), defaults, rules));
 }
 
 // 分頁切換
@@ -1152,6 +1160,7 @@ $('pushTestBtn').onclick = async () => {
 // 影片：抓資料 → 確認 → 存到知識庫
 function openTab(name) { document.querySelector(`.tab[data-tab="${name}"]`).click(); }
 $('videoPreviewBtn').onclick = async () => {
+  if (kKind === 'book') { const q = $('videoUrl').value.trim(); if (!q) return msg('先輸入書名或 ISBN'); return previewBook(q); }
   const url = $('videoUrl').value.trim();
   if (!url) return msg('先貼上影片網址');
   msg('抓影片資料中…（約 3 秒）');
@@ -1174,11 +1183,52 @@ $('videoPreviewBtn').onclick = async () => {
     msg(r.title ? '選好欄位後按「確認送出」' : '抓不到標題（IG／Threads 常擋），可以自己填，或直接存');
   } catch (e) { msg(e.message); }
 };
+// ===== 知識庫：影片／書 =====
+let kKind = 'video';
+function setKind(k) {
+  kKind = k;
+  $('kindVideo').classList.toggle('on', k === 'video'); $('kindBook').classList.toggle('on', k === 'book');
+  $('videoUrl').placeholder = k === 'book' ? '輸入書名或 ISBN（書背條碼下的數字）' : '貼上 YouTube、IG 或 Threads 網址';
+  $('videoUrl').inputMode = k === 'book' ? 'text' : 'url';
+  $('videoHint').hidden = k === 'book';
+  $('videoForm').hidden = true; $('videoUrl').value = '';
+}
+$('kindVideo').onclick = () => setKind('video');
+$('kindBook').onclick = () => setKind('book');
+async function previewBook(q) {
+  msg('查書中…');
+  let b = {};
+  try { b = await api('/api/book/preview', { q }); } catch (e) { msg('😢 ' + e.message); b = { title: q, authors: [] }; } // 查不到就用打的書名，自己填
+  $('videoTitle').value = b.title || q;
+  $('videoThumb').hidden = !b.thumbnail; if (b.thumbnail) $('videoThumb').src = b.thumbnail;
+  $('videoMeta').textContent = ['📖 書', b.authors?.length && '作者：' + b.authors.join('、'), b.publishedDate && '出版：' + b.publishedDate].filter(Boolean).join('　');
+  $('videoForm').hidden = false;
+  const kp = panel('knowledge'); await kp.ready;
+  await loadTemplates('knowledge'); await tplJobs.knowledge;
+  // 書：沒手動選範本的話，先選名字有「書」的範本（例如書筆記模板）
+  if (!tplManual.knowledge) {
+    const opt = [...$('tpl-knowledge').options].find((o) => /書/.test(o.textContent));
+    if (opt && $('tpl-knowledge').value !== opt.value) { $('tpl-knowledge').value = opt.value; aiTag('knowledge', true); tplJobs.knowledge = applyTemplate('knowledge'); await tplJobs.knowledge; }
+  }
+  kp.reset();
+  lastAi.knowledge = {}; videoAuto = { book: true, ...b }; fillVideoAuto();
+  const shownTitle = $('videoTitle').value;
+  aiSuggest('knowledge', ['書名：' + (b.title || q), b.authors?.length && '作者：' + b.authors.join('、'), b.description && '簡介：' + b.description].filter(Boolean).join('\n'), null);
+  if (b.title) msg('選好欄位後按「確認送出」');
+}
+
 // 影片自動抓到的資料：蓋過範本預設；抓不到的就保留範本的值
 let videoAuto = null; lastAi.knowledge = {};
 function fillVideoAuto() {
   const r = videoAuto; if (!r || $('videoForm').hidden) return;
   const kp = panel('knowledge');
+  if (r.book) { // 書：作者、出版日期、知識庫性質＝書、上傳日期＝今天
+    kp.set('知識庫性質', '書');
+    if (r.authors?.length) kp.set('作者', r.authors.map((a) => a.replace(/,/g, ' ')));
+    if (r.publishedDate) kp.set('出版日期', r.publishedDate);
+    kp.set('上傳日期', new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10));
+    return;
+  }
   if (r.author) kp.set('作者', [r.author.replace(/,/g, ' ')]); // 影片發布者（已有標籤就選到，新的會自動新增）
   if (r.uploadDate) kp.set('上傳日期', r.uploadDate);
   kp.set('課堂筆記通路', r.channel || (r.platform === 'IG' ? 'IG' : 'YouTube'));
@@ -1254,7 +1304,9 @@ const tplWait = (db) => ($('tpl-' + db).value ? '存檔中…（套用範本約�
 $('videoSaveBtn').onclick = async () => {
   $('videoSaveBtn').disabled = true; msg(tplWait('knowledge'));
   try {
-    const r = await api('/api/video', { url: $('videoUrl').value.trim(), title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value });
+    const r = kKind === 'book'
+      ? await api('/api/book', { title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value, cover: videoAuto?.thumbnail || '' })
+      : await api('/api/video', { url: $('videoUrl').value.trim(), title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value });
     $('videoForm').hidden = true; $('videoUrl').value = ''; tplManual.knowledge = false; aiTag('knowledge', false); videoAuto = null; lastAi.knowledge = {};
     askOpen(r.url, '知識庫');
     msg('✅ 已存到「知識庫」');

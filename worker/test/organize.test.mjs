@@ -89,3 +89,12 @@ test('筆記圖片：只接受上傳編號，附說明', () => {
   assert.equal(img[0].image.caption[0].text.link.url, 'https://youtu.be/abcdefghijk?t=908');
   assert.equal(img[0].image.caption[1].text.content, '　重點畫面');
 });
+
+test('書筆記：重點裡的總結框', () => {
+  const b = itemBlocks([{ kind: 'point', title: '第一章', summary: '習慣是複利', subs: [{ title: '1%', text: '每天進步一點' }] }]);
+  const kids = b[0].heading_2.children;
+  assert.equal(kids[0].type, 'callout');
+  assert.equal(kids[0].callout.rich_text[0].text.content, '總結：習慣是複利');
+  assert.equal(kids[0].callout.icon.emoji, '☀️');
+  assert.equal(kids[1].type, 'heading_3');
+});

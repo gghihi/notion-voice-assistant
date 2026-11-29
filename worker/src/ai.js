@@ -90,7 +90,7 @@ const TITLE_RULE = `標題規則：去掉時間詞（今天、明天、下週三
 
 const SUGGEST = {
   projects: { allow: ['專案狀態', '種類', '專案領域關鍵字'], role: '專案企劃', wantTitle: true, date: '執行日期' },
-  knowledge: { allow: ['關鍵字', '課堂筆記類別', '重要度'], role: '知識整理', wantTitle: false },
+  knowledge: { allow: ['關鍵字', '課堂筆記類別', '書筆記類別', '重要度'], role: '知識整理', wantTitle: false },
 };
 
 /** 專案／知識庫：建議標題與分類（只從現有選項挑） */
@@ -123,7 +123,7 @@ export async function aiWriteNote(env, { title, video, caption, sections, hint }
   // 使用者在 AI 模式對單一段落打的字／說的話
   const said = sections.filter((s) => s.notes).map((s) => `段落「${s.text}」使用者的想法：「${String(s.notes).slice(0, 1500)}」`).join('\n');
   const spec = sections.map((s) => s.preset === 'point'
-    ? `"${s.id}": 段落「${s.text}」→ 重點陣列 [{"title": 重點標題, "subs": [{"title": 小重點標題, "text": 內容（可多行）}]}]，3～6 個重點，每個 1～4 個小重點`
+    ? `"${s.id}": 段落「${s.text}」→ 重點陣列 [{"title": 重點標題, "summary": 這個重點的一兩句總結, "subs": [{"title": 小重點標題, "text": 內容（可多行）}]}]，3～6 個重點，每個 1～4 個小重點`
     : s.preset === 'qa'
       ? `"${s.id}": 段落「${s.text}」→ 問答陣列 [{"q": 問題, "a": 答案}]，2～4 題，幫助複習`
       : `"${s.id}": 段落「${s.text}」→ {"text": 這一段要寫的內容（可多行）}`).join('\n');
@@ -151,7 +151,7 @@ export function cleanNoteDraft(raw, sections) {
   for (const s of sections) {
     const v = raw?.[s.id];
     if (s.preset === 'point' && Array.isArray(v)) {
-      out[s.id] = v.slice(0, 8).map((p) => ({ kind: 'point', title: str(p?.title, 200), subs: (Array.isArray(p?.subs) ? p.subs : []).slice(0, 8).map((x) => ({ title: str(x?.title, 200), text: str(x?.text, 1500), links: [] })) })).filter((p) => p.title || p.subs.length);
+      out[s.id] = v.slice(0, 8).map((p) => ({ kind: 'point', title: str(p?.title, 200), summary: str(p?.summary, 500), subs: (Array.isArray(p?.subs) ? p.subs : []).slice(0, 8).map((x) => ({ title: str(x?.title, 200), text: str(x?.text, 1500), links: [] })) })).filter((p) => p.title || p.subs.length);
     } else if (s.preset === 'qa' && Array.isArray(v)) {
       out[s.id] = v.slice(0, 8).map((q) => ({ kind: 'qa', q: str(q?.q, 300), a: str(q?.a, 1500), links: [] })).filter((q) => q.q || q.a);
     } else if (!s.preset && v && typeof v.text === 'string') {

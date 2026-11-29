@@ -17,6 +17,7 @@ export const DBS = {
       作者: 'multi_select', 知識庫性質: 'select', 重要度: 'select', 觀看性質: 'select', 上傳日期: 'date',
       相關連結: 'url', 關鍵字: 'multi_select', '工作專案規劃 新版': { type: 'relation', db: 'projects' },
       課堂筆記類別: 'multi_select', 課堂筆記通路: 'select',
+      書筆記類別: 'multi_select', 書的通路: 'multi_select', 書的型態: 'select', 出版日期: 'date',
     },
   },
 };
