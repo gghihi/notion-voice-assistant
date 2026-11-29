@@ -1168,6 +1168,7 @@ $('videoPreviewBtn').onclick = async () => {
   try {
     const r = await api('/api/video/preview', { url });
     $('videoTitle').value = r.title || '';
+    $('videoThumb').classList.remove('book');
     $('videoThumb').hidden = !r.thumbnail;
     if (r.thumbnail) $('videoThumb').src = r.thumbnail;
     $('videoMeta').textContent = [r.platform, r.author && '作者：' + r.author, r.uploadDate && '上傳：' + r.uploadDate].filter(Boolean).join('　') + (r.caption ? '\n📝 ' + r.caption.slice(0, 80) + (r.caption.length > 80 ? '…' : '') : '');
@@ -1203,7 +1204,8 @@ async function previewBook(q) {
   let b = {};
   try { b = await api('/api/book/preview', { q }); } catch (e) { msg('😢 ' + e.message); b = { title: q, authors: [] }; } // 查不到就用打的書名，自己填
   $('videoTitle').value = b.title || q;
-  $('videoThumb').hidden = !b.thumbnail; if (b.thumbnail) $('videoThumb').src = b.thumbnail;
+  $('videoThumb').classList.add('book');
+  $('videoThumb').hidden = !b.thumbnail; if (b.thumbnail) { $('videoThumb').onerror = () => { $('videoThumb').hidden = true; }; $('videoThumb').src = b.thumbnail; } // 圖片載不到就藏起來，不顯示破圖
   $('videoMeta').textContent = ['📖 書', b.store && '來自' + b.store, b.authors?.length && '作者：' + b.authors.join('、'), b.publishedDate && '出版：' + b.publishedDate, b.isbn && 'ISBN ' + b.isbn].filter(Boolean).join('　');
   $('videoForm').hidden = false;
   const kp = panel('knowledge'); await kp.ready;

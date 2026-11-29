@@ -384,3 +384,5 @@ body[data-tab="org"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 #app .kind-seg button + button { border-left:2.5px solid var(--ink); }
 #app .kind-seg button.on { background:var(--accent); color:#fff; }
 .ai-tag { justify-self:start; }
+/* 書的封面是直的：整本顯示，不裁成 16:9 */
+body[data-tab="video"] #videoThumb.book { aspect-ratio:auto; max-height:320px; object-fit:contain; background:var(--soft); }
