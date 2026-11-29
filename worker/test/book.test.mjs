@@ -22,3 +22,20 @@ test('書的頁面與欄位', () => {
   assert.deepEqual(p.properties.書的通路.multi_select, [{ name: '博客來' }]);
   assert.equal(p.cover.external.url, 'https://img');
 });
+
+import { lookupBookUrl, bookStoreOf } from '../src/book.js';
+test('網路書店連結：讀博客來商品頁', async () => {
+  const html = '<meta property="og:title" content="原子習慣：細微改變帶來巨大成就的實證法則 - 博客來"><meta property="og:image" content="https://im1.book.com.tw/x.jpg"><meta name="description" content="書名：原子習慣：細微改變帶來巨大成就的實證法則，語言：繁體中文，ISBN：9789861755267，頁數：320，出版社：方智，作者：詹姆斯．克利爾，譯者：蔡世偉，出版日期：2019/06/01，類別：心理勵志">';
+  const b = await lookupBookUrl('https://www.books.com.tw/products/0010822522?srsltid=x', async () => ({ ok: true, text: async () => html }));
+  assert.equal(b.title, '原子習慣：細微改變帶來巨大成就的實證法則');
+  assert.deepEqual(b.authors, ['詹姆斯．克利爾']);
+  assert.equal(b.publishedDate, '2019-06-01');
+  assert.equal(b.isbn, '9789861755267');
+  assert.equal(b.store, '博客來');
+  assert.equal(b.link, 'https://www.books.com.tw/products/0010822522');
+  assert.equal(bookStoreOf('https://www.kingstone.com.tw/x'), '金石堂');
+});
+test('讀不到頁面時用 ISBN 以外的方式回報', async () => {
+  const b = await lookupBookUrl('https://www.books.com.tw/products/1', async () => ({ ok: false, status: 403 }));
+  assert.match(b.error, /讀不到/);
+});

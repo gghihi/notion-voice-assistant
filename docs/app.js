@@ -1160,7 +1160,8 @@ $('pushTestBtn').onclick = async () => {
 // 影片：抓資料 → 確認 → 存到知識庫
 function openTab(name) { document.querySelector(`.tab[data-tab="${name}"]`).click(); }
 $('videoPreviewBtn').onclick = async () => {
-  if (kKind === 'book') { const q = $('videoUrl').value.trim(); if (!q) return msg('先輸入書名或 ISBN'); return previewBook(q); }
+  if (kKind === 'video' && isBookStoreUrl($('videoUrl').value)) { const u = $('videoUrl').value.trim(); setKind('book'); $('videoUrl').value = u; } // 貼了網路書店連結就自動切到書
+  if (kKind === 'book') { const q = $('videoUrl').value.trim(); if (!q) return msg('先輸入書名、ISBN 或網路書店連結'); return previewBook(q); }
   const url = $('videoUrl').value.trim();
   if (!url) return msg('先貼上影片網址');
   msg('抓影片資料中…（約 3 秒）');
@@ -1188,11 +1189,13 @@ let kKind = 'video';
 function setKind(k) {
   kKind = k;
   $('kindVideo').classList.toggle('on', k === 'video'); $('kindBook').classList.toggle('on', k === 'book');
-  $('videoUrl').placeholder = k === 'book' ? '輸入書名或 ISBN（書背條碼下的數字）' : '貼上 YouTube、IG 或 Threads 網址';
+  $('videoUrl').placeholder = k === 'book' ? '書名、ISBN，或貼上博客來等網路書店連結' : '貼上 YouTube、IG 或 Threads 網址';
   $('videoUrl').inputMode = k === 'book' ? 'text' : 'url';
   $('videoHint').hidden = k === 'book';
   $('videoForm').hidden = true; $('videoUrl').value = '';
 }
+// 網路書店的連結 → 書
+const isBookStoreUrl = (u) => /https?:\/\/[^\s]*(books\.com\.tw|kingstone\.com\.tw|eslite\.com|taaze\.tw|sanmin\.com\.tw|kobo\.com|readmoo\.com)\//i.test(u || '');
 $('kindVideo').onclick = () => setKind('video');
 $('kindBook').onclick = () => setKind('book');
 async function previewBook(q) {
@@ -1201,7 +1204,7 @@ async function previewBook(q) {
   try { b = await api('/api/book/preview', { q }); } catch (e) { msg('😢 ' + e.message); b = { title: q, authors: [] }; } // 查不到就用打的書名，自己填
   $('videoTitle').value = b.title || q;
   $('videoThumb').hidden = !b.thumbnail; if (b.thumbnail) $('videoThumb').src = b.thumbnail;
-  $('videoMeta').textContent = ['📖 書', b.authors?.length && '作者：' + b.authors.join('、'), b.publishedDate && '出版：' + b.publishedDate].filter(Boolean).join('　');
+  $('videoMeta').textContent = ['📖 書', b.store && '來自' + b.store, b.authors?.length && '作者：' + b.authors.join('、'), b.publishedDate && '出版：' + b.publishedDate, b.isbn && 'ISBN ' + b.isbn].filter(Boolean).join('　');
   $('videoForm').hidden = false;
   const kp = panel('knowledge'); await kp.ready;
   await loadTemplates('knowledge'); await tplJobs.knowledge;
@@ -1226,6 +1229,7 @@ function fillVideoAuto() {
     kp.set('知識庫性質', '書');
     if (r.authors?.length) kp.set('作者', r.authors.map((a) => a.replace(/,/g, ' ')));
     if (r.publishedDate) kp.set('出版日期', r.publishedDate);
+    if (r.store) kp.set('書的通路', [r.store]); // 從哪家網路書店來
     kp.set('上傳日期', new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10));
     return;
   }
@@ -1305,7 +1309,7 @@ $('videoSaveBtn').onclick = async () => {
   $('videoSaveBtn').disabled = true; msg(tplWait('knowledge'));
   try {
     const r = kKind === 'book'
-      ? await api('/api/book', { title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value, cover: videoAuto?.thumbnail || '' })
+      ? await api('/api/book', { title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value, cover: videoAuto?.thumbnail || '', link: videoAuto?.link || '' })
       : await api('/api/video', { url: $('videoUrl').value.trim(), title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value });
     $('videoForm').hidden = true; $('videoUrl').value = ''; tplManual.knowledge = false; aiTag('knowledge', false); videoAuto = null; lastAi.knowledge = {};
     askOpen(r.url, '知識庫');
@@ -1320,7 +1324,9 @@ $('videoSaveBtn').onclick = async () => {
   if (!shared) return;
   history.replaceState(null, '', location.pathname);
   openTab('video');
-  $('videoUrl').value = shared.match(/https?:\/\/\S+/)[0];
+  const link = shared.match(/https?:\/\/\S+/)[0];
+  if (isBookStoreUrl(link)) setKind('book');
+  $('videoUrl').value = link;
   if (getToken()) $('videoPreviewBtn').click();
 })();
 
