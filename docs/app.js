@@ -112,7 +112,6 @@ function paintOrganize() {
       const row = document.createElement('div'); row.className = 'org-item';
       const title = document.createElement('a'); title.className = 'org-title'; title.textContent = it.title;
       if (it.url && /^https:\/\/([\w-]+\.)?notion\.(so|com|site)\//.test(it.url)) { title.href = it.url; title.target = '_blank'; title.rel = 'noopener'; }
-      title.addEventListener('click', () => { api('/api/organize/opened', { id: it.id }).catch(() => {}); if (it.status === 'todo') { it.status = 'doing'; setTimeout(paintOrganize, 300); } });
       const meta = document.createElement('span'); meta.className = 'org-meta';
       meta.textContent = (isToday(it.savedAt) ? '今天 ' : fmtDate(it.savedAt).split(' ')[0] + ' ') + `· 剩 ${daysLeft(it.savedAt)} 天`;
       const seg = document.createElement('div'); seg.className = 'seg';
@@ -173,8 +172,6 @@ function updateCount() {
 }
 async function openNote(it) {
   noteItem = it; noteSections = [];
-  api('/api/organize/opened', { id: it.id }).catch(() => {}); // 打開過就算「整理中」
-  if (it.status === 'todo') { it.status = 'doing'; }
   $('noteFor').textContent = '📚 ' + it.title; $('noteFor').href = it.url || '#';
   const d = readDraft(it.id);
   $('noteText').value = d.other || '';

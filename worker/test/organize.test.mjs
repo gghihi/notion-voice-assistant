@@ -2,18 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { statusOf, nextTenPm, digestMessage } from '../src/organize.js';
 
-test('整理狀態判斷', () => {
-  const saved = Date.parse('2026-11-29T10:00:00Z');
-  const pg = (edited, watch = '想看') => ({ last_edited_time: edited, properties: { 觀看性質: { select: { name: watch } } } });
-  assert.equal(statusOf(pg('2026-11-29T10:01:00Z'), {}, saved), 'todo'); // 存進來時 APP 自己的修改不算
-  assert.equal(statusOf(pg('2026-11-29T12:00:00Z'), {}, saved), 'doing'); // 在 Notion 改過
-  assert.equal(statusOf(pg('2026-11-29T10:01:00Z'), { opened_at: saved + 5000 }, saved), 'doing'); // APP 打開過
-  assert.equal(statusOf(pg('2026-11-29T12:00:00Z'), { opened_at: saved + 5000, reset_at: Date.parse('2026-11-29T12:00:30Z') }, saved), 'todo'); // 手動改回
-  assert.equal(statusOf({ properties: { 觀看性質: { select: { name: '想看' } } } }), 'todo');
-  assert.equal(statusOf({ properties: {} }), 'todo');
-  assert.equal(statusOf({ properties: { 觀看性質: { select: { name: '作筆記/做作業' } } } }), 'doing');
-  assert.equal(statusOf({ properties: { 觀看性質: { select: { name: '完成' } } } }), 'done');
-  assert.equal(statusOf({ properties: { Done: { checkbox: true }, 觀看性質: { select: { name: '想看' } } } }), 'done');
+test('整理狀態判斷：沒寫筆記就是還沒整理', () => {
+  const pg = (watch, done) => ({ last_edited_time: '2030-01-01T00:00:00Z', properties: { 觀看性質: { select: watch ? { name: watch } : null }, Done: { checkbox: !!done } } });
+  assert.equal(statusOf(pg('正在看')), 'todo'); // 範本預設正在看、Notion 有修改都不算
+  assert.equal(statusOf(pg('想看'), { opened_at: 100 }), 'doing'); // 寫過筆記
+  assert.equal(statusOf(pg('想看'), { opened_at: 100, reset_at: 200 }), 'todo'); // 手動改回
+  assert.equal(statusOf(pg('完成')), 'done');
+  assert.equal(statusOf(pg('想看', true)), 'done');
 });
 test('下一個台灣晚上 10 點', () => {
   const tw = (y, m, d, h, mi) => Date.UTC(y, m, d, h, mi) - 8 * 3600000;

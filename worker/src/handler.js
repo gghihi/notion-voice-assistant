@@ -227,6 +227,7 @@ export default {
         }
         // 寫了筆記就算「整理中」；選了「完成」就標記完成
         const status = body.markDone ? 'done' : 'doing';
+        await store(env).markOpened(item.id); // 記下「寫過筆記」
         const props = { ...STATUS_TO_NOTION[status] };
         try { await updatePageProps(env, pid, props); } catch (e) { if (e.status !== 400) throw e; delete props.Done; await updatePageProps(env, pid, props).catch(() => {}); }
         return json({ ok: true, status }, 200, h);
@@ -279,7 +280,8 @@ export default {
         if (!fields.some((f) => f.name === '觀看性質')) delete props.觀看性質;
         try { await updatePageProps(env, pid, props); }
         catch (e) { if (e.status !== 400) throw e; delete props.Done; await updatePageProps(env, pid, props); } // 沒有 Done 欄位就只改觀看性質
-        if (body.status === 'todo') await store(env).markReset(body.id); // 手動改回「還沒整理」，之前的打開紀錄不算
+        if (body.status === 'todo') await store(env).markReset(body.id); // 手動改回「還沒整理」，之前的紀錄不算
+        if (body.status === 'doing') await store(env).markOpened(body.id); // 手動按「整理中」
         return json({ ok: true }, 200, h);
       }
       if (url.pathname === '/api/board' && req.method === 'GET') {

@@ -2,22 +2,18 @@
 import { KEEP_MS } from './board.js';
 
 // 狀態判斷：看知識庫的「Done」勾選框和「觀看性質」
-const DOING = ['正在看', '作筆記/做作業', '看到一個段落'];
-const GRACE = 120000; // 存進來後 2 分鐘內的修改（APP 自己套範本、填欄位）不算
 /**
- * 還沒整理：只是存進來，APP 裡沒打開過、Notion 裡也沒改過
- * 整理中：APP 打開過（寫筆記／點標題進 Notion）、Notion 有修改、或觀看性質是正在看那幾種
- * meta：{ opened_at, reset_at }（手動改回「還沒整理」之後，之前的紀錄就不算）
+ * 還沒整理：還沒在 APP 寫過筆記（打開、看、範本預設的觀看性質都不算）
+ * 整理中：在 APP 寫過筆記並存起來，或手動按了「整理中」（記在 meta.opened_at）
+ * 已完成：Done 打勾或觀看性質是「完成」
+ * meta.reset_at：手動改回「還沒整理」之後，之前的紀錄就不算
  */
-export function statusOf(page, meta = {}, savedAt = 0) {
+export function statusOf(page, meta = {}) {
   const p = page?.properties || {};
   const watch = p['觀看性質']?.select?.name || '';
   if (p.Done?.checkbox === true || watch === '完成') return 'done';
-  if (DOING.includes(watch)) return 'doing';
-  const base = Math.max(savedAt || 0, meta.reset_at || 0) + GRACE;
-  const edited = page?.last_edited_time ? Date.parse(page.last_edited_time) > base : false;
-  const opened = meta.opened_at && meta.opened_at > (meta.reset_at || 0);
-  return edited || opened ? 'doing' : 'todo';
+  const noted = meta.opened_at && meta.opened_at > (meta.reset_at || 0);
+  return noted ? 'doing' : 'todo';
 }
 export async function markOpened(env, id, now = Date.now()) {
   await env.DB.prepare('INSERT INTO organize_meta (id, opened_at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET opened_at = excluded.opened_at').bind(Number(id) || 0, now).run();
@@ -82,7 +78,7 @@ export async function withStatus(env, items) {
     try {
       const pg = await getPage(env, pid);
       if (pg.in_trash || pg.archived) { await removeOrganize(env, it.id); return null; }
-      return { ...it, status: statusOf(pg, meta[it.id] || {}, it.savedAt) };
+      return { ...it, status: statusOf(pg, meta[it.id] || {}) };
     } catch (e) {
       if (e.status === 404) { await removeOrganize(env, it.id); return null; }
       return { ...it, status: 'unknown' };
