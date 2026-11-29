@@ -55,3 +55,11 @@ test('AI 挑範本：只接受清單裡的名稱', async () => {
   assert.equal(await aiPickTemplate(reply({ template: '亂編的' }), '任務庫', 'x', tpls), null);
   assert.equal(await aiPickTemplate(reply({}), '任務庫', 'x', []), null);
 });
+
+test('Google 太忙（503）會自動再試一次', async () => {
+  let n = 0;
+  const env = { GEMINI_MODEL: 'm', GEMINI_PROXY: { fetch: async () => (++n === 1 ? new Response('{}', { status: 503 }) : new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":1}' }] } }] }))) } };
+  const { askGemini } = await import('../src/ai.js');
+  assert.deepEqual(await askGemini(env, 'x'), { ok: 1 });
+  assert.equal(n, 2);
+});

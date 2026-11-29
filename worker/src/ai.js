@@ -32,7 +32,13 @@ export async function askGemini(env, prompt, opts = {}) {
   let quota = false, detail = 'no_model';
   for (const model of [env.GEMINI_MODEL, env.GEMINI_FALLBACK_MODEL].filter(Boolean)) {
     try {
-      try { return await callModel(env, model, prompt, true, opts); }
+      try {
+        try { return await callModel(env, model, prompt, true, opts); }
+        catch (e) { // Google 太忙（503）：等一下再試一次
+          if (e.kind === 'fail' && e.detail === '503') { await new Promise((r) => setTimeout(r, 1500)); return await callModel(env, model, prompt, true, opts); }
+          throw e;
+        }
+      }
       catch (e) { if (e.kind === 'fail' && e.detail === '400') return await callModel(env, model, prompt, false, opts); throw e; } // 不接受「不思考」設定就照一般方式
     }
     catch (e) {
