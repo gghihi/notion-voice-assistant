@@ -631,7 +631,7 @@ async function runAi(only) {
   const it = noteItem;
   $('aiGo').disabled = true;
   const dots = ['看影片中', '整理重點中', '照範本排版中', '快好了'];
-  let k = 0; $('aiStatus').textContent = '✨ ' + dots[0] + '…（約 10～50 秒）';
+  let k = 0; $('aiStatus').textContent = '✨ ' + dots[0] + '…（長影片最多約 1～2 分鐘）';
   const timer = setInterval(() => { k = Math.min(k + 1, dots.length - 1); $('aiStatus').textContent = '✨ ' + dots[k] + '…'; }, 9000);
   try {
     const { draft } = await api('/api/organize/ai', { id: it.id, hint: $('aiHint').value.trim(), notes: sectionNotes, only });

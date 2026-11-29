@@ -40,6 +40,8 @@ test('AI 撰寫：YouTube 交給 Gemini 看影片、草稿只留正確格式', a
   const secs = [{ id: 'A', text: '課程大綱', preset: 'point' }, { id: 'B', text: '重點回顧', preset: 'qa' }, { id: 'C', text: '總結', preset: null }];
   const raw = await aiWriteNote(env, { title: 'T', video: { platform: 'YouTube', url: 'https://www.youtube.com/watch?v=abc' }, sections: secs });
   assert.equal(sent.contents[0].parts[0].file_data.file_uri, 'https://www.youtube.com/watch?v=abc');
+  assert.equal(sent.contents[0].parts[0].video_metadata.fps, 0.2);
+  assert.equal(sent.generationConfig.mediaResolution, 'MEDIA_RESOLUTION_LOW');
   const d = cleanNoteDraft(raw, secs);
   assert.equal(d.A.length, 1); assert.equal(d.A[0].subs[0].text, '內容');
   assert.deepEqual(d.B[0], { kind: 'qa', q: '問？', a: '答', links: [] });

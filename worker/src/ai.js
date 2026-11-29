@@ -11,7 +11,7 @@ async function callModel(env, model, prompt, fast = true, opts = {}) {
   const body = JSON.stringify({
     contents: [{ role: 'user', parts: [...(opts.parts || []), { text: prompt }] }],
     // 分類、取標題這種小事不需要「先想一想」，關掉可以快好幾秒
-    generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: opts.maxTokens || 600, ...(fast ? { thinkingConfig: { thinkingBudget: 0 } } : {}) },
+    generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: opts.maxTokens || 600, ...(fast ? { thinkingConfig: { thinkingBudget: 0 } } : {}), ...(opts.lowMedia ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' } : {}) },
   });
   const path = `/v1beta/models/${model}:generateContent`;
   const signal = AbortSignal.timeout ? AbortSignal.timeout(opts.timeout || 8000) : undefined;
@@ -132,9 +132,10 @@ ${caption ? `貼文內文：「${caption.slice(0, 2500)}」\n` : ''}${hint ? `�
 請只根據影片（或內文）和使用者的想法來寫，沒提到的不要編。
 回傳 JSON，鍵是段落編號：
 ${spec}`;
-  const parts = video?.platform === 'YouTube' ? [{ file_data: { file_uri: video.url, mime_type: 'video/*' } }] : [];
+  // 長影片：低畫質、每 5 秒看一張畫面（聲音照常完整聽），快很多也省額度
+  const parts = video?.platform === 'YouTube' ? [{ file_data: { file_uri: video.url, mime_type: 'video/*' }, video_metadata: { fps: 0.2 } }] : [];
   try {
-    return await askGemini(env, prompt, { parts, timeout: 55000, maxTokens: 4000 });
+    return await askGemini(env, prompt, { parts, timeout: 90000, maxTokens: 4000, lowMedia: true });
   } catch (e) {
     if (!parts.length || e.kind === 'quota' || e.kind === 'off') throw e;
     // 影片太長或看不了 → 只用標題／內文再試一次
