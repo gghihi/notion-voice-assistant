@@ -21,10 +21,13 @@ export async function lookupBook(q, fetchImpl = fetch) {
 }
 
 /** 書的 Notion 頁面：書名＋（使用者在確認卡選的欄位）＋封面 */
+// 新存的書一開始的整理狀態：想看、Done 不打勾（Done 另外補，因為白名單沒有它）
+export const BOOK_START = { 觀看性質: { select: { name: '想看' } } };
 export function buildBookPage(env, title, props, cover, coverUploadId) {
   const page = {
     parent: { type: 'data_source_id', data_source_id: env.KNOWLEDGE_DS },
-    properties: { Name: { title: [{ type: 'text', text: { content: String(title || '未命名的書').slice(0, 200) } }] }, 知識庫性質: { select: { name: '書' } }, ...props },
+    // 觀看性質一律「想看」（還沒寫筆記＝還沒整理），不管確認卡或範本預設是什麼；寫了筆記才會改成「正在看」
+    properties: { Name: { title: [{ type: 'text', text: { content: String(title || '未命名的書').slice(0, 200) } }] }, ...props, 知識庫性質: { select: { name: '書' } }, ...BOOK_START },
     children: [],
   };
   if (coverUploadId) page.cover = { type: 'file_upload', file_upload: { id: coverUploadId } }; // 封面已上傳到 Notion

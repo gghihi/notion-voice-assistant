@@ -375,6 +375,13 @@ export default {
           if (!(await listTemplates(env, env.KNOWLEDGE_DS)).some((t) => t.id === body.templateId)) return json({ error: '找不到這個範本，請重新整理' }, 400, h);
           r = await createPageWithTemplate(env, page, body.templateId);
         } else r = await createPage(env, page);
+        // 範本可能預設「正在看」，在背景套用後會蓋掉；這裡再寫一次「想看」、Done 不打勾
+        const bookPid = pageIdFromUrl(r.url);
+        if (bookPid) {
+          const start = { ...STATUS_TO_NOTION.todo };
+          try { await updatePageProps(env, bookPid, start); }
+          catch (e) { if (e.status === 400) { delete start.Done; await updatePageProps(env, bookPid, start).catch(() => {}); } else console.log('book status', e.message); }
+        }
         await remember(env, 'knowledge', title, r.url);
         return json(r, 200, h);
       }

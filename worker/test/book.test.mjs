@@ -49,3 +49,9 @@ test('封面：後端抓圖轉成 data URL；不是圖片就不要', async () =>
   const p = buildBookPage({ KNOWLEDGE_DS: 'ds' }, '書', {}, 'https://img', '12345678-1234-1234-1234-123456789abc');
   assert.equal(p.cover.type, 'file_upload');
 });
+
+test('新存的書一律「想看」（還沒寫筆記＝還沒整理），確認卡或範本預設「正在看」也一樣', () => {
+  const p = buildBookPage({ KNOWLEDGE_DS: 'ds' }, '書', toNotionProps('knowledge', { 觀看性質: '正在看' }));
+  assert.equal(p.properties.觀看性質.select.name, '想看');
+  assert.equal(p.properties.知識庫性質.select.name, '書');
+});

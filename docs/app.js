@@ -1055,6 +1055,7 @@ function panel(db) {
   const rules = db === 'knowledge' ? {
     書筆記類別: isBook, 書的通路: isBook, 書的型態: isBook, 出版日期: isBook,
     課堂筆記類別: (v) => !isBook(v), 課堂筆記通路: (v) => !isBook(v), 相關連結: (v) => !isBook(v),
+    觀看性質: (v) => !isBook(v), // 書一律從「想看」開始，寫了筆記才變「正在看」，所以不用選
   } : {};
   return (panels[db] ||= FieldPanel(db, $('fields-' + db), defaults, rules));
 }
