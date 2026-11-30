@@ -131,26 +131,37 @@ export async function aiWriteNote(env, { title, video, caption, sections, hint, 
   const tr = typeof transcript === 'string' ? transcript.trim().slice(0, 40000) : '';
   // 使用者在 AI 模式對單一段落打的字／說的話
   const said = sections.filter((s) => s.notes).map((s) => `段落「${s.text}」使用者的想法：「${String(s.notes).slice(0, 1500)}」`).join('\n');
+  const hasPoint = sections.some((s) => s.preset === 'point');
   const spec = sections.map((s) => s.preset === 'point'
-    ? `"${s.id}": 段落「${s.text}」→ 重點陣列 [{"title": 重點標題, "summary": 這個重點的一兩句總結, "subs": [{"title": 小重點標題, "text": 內容（可多行）}]}]，3～6 個重點，每個 1～4 個小重點`
+    ? `"${s.id}": 段落「${s.text}」→ 完整文章，用重點陣列呈現 [{"title": 重點標題（H2，一看就知道這段在講什麼）, "summary": 這個重點的收束（一兩句）, "subs": [{"title": 小重點標題（H3）, "text": 這一小段的完整說明（通順的段落，可多行；教學內容照操作順序寫清楚步驟）}]}]。重點數量依內容決定（通常 3～8 個），每個重點 1～5 個小重點；第一個重點負責開頭切入（這支影片在討論什麼），重點之間要有合理的順序與銜接`
     : s.preset === 'qa'
-      ? `"${s.id}": 段落「${s.text}」→ 問答陣列 [{"q": 問題, "a": 答案}]，2～4 題，幫助複習`
-      : `"${s.id}": 段落「${s.text}」→ {"text": 這一段要寫的內容（可多行）}`).join('\n');
-  const prompt = `你是筆記整理助理，用繁體中文、白話、條理清楚地幫使用者把影片整理成筆記。
+      ? `"${s.id}": 段落「${s.text}」→ 重點問答陣列 [{"q": 問題, "a": 答案}]。${hasPoint ? '針對上面文章的每一個重點' : '找出內容的所有重點，針對每一個重點'}各出至少 3 題，問題的性質或內容不可重複，問題要言簡意賅；不用標示屬於哪個重點，依重點順序排列；答案只能根據原始筆記，不可擴充、改編或加入外部資訊，筆記中沒有足夠資訊回答就寫「此處需要補充資料」`
+      : `"${s.id}": 段落「${s.text}」→ {"text": 這一段要寫的內容（通順的段落，可多行）}`).join('\n');
+  const prompt = `你是一位專業的文章編輯、內容企劃與文字整理顧問，用繁體中文（台灣用語）幫使用者把影片整理成筆記。
+下面的「原始筆記」包含：影片內容${tr ? '（逐字稿）' : caption ? '（貼文內文）' : ''}，以及使用者自己寫的想法。
+
+【原始筆記】
 影片標題：「${title || ''}」
-${caption ? `貼文內文：「${caption.slice(0, 2500)}」\n` : ''}${tr ? `影片逐字稿（[分:秒] 是時間點）：\n${tr}\n\n` : ''}${hint ? `使用者特別交代：「${String(hint).slice(0, 500)}」\n` : ''}${said ? said + '\n使用者有寫想法的段落，要以他的想法為主來整理（可以補充影片內容）。\n' : ''}
-請只根據影片（或內文、逐字稿）和使用者的想法來寫，沒提到的不要編。
+${caption ? `貼文內文：「${caption.slice(0, 2500)}」\n` : ''}${tr ? `影片逐字稿（[分:秒] 是時間點）：\n${tr}\n` : ''}${said ? said + '\n' : ''}${hint ? `\n【使用者的交代】（文章用途、風格、讀者或其他要求；也可能包含他的想法）\n「${String(hint).slice(0, 1500)}」\n` : ''}
+【整理方法】請先在心裡完成以下步驟，不要把過程寫出來，只回傳最後的 JSON：
+1. 理解與分析：這份內容主要在討論什麼主題、核心觀點是什麼；哪些內容彼此相關可以放在同一段、哪些重複可以合併、哪些順序混亂要重新排列、哪些還沒說清楚、哪些與主題無關。
+2. 建立架構：依內容規劃重點（H2）與小重點（H3）的順序與邏輯關係，架構必須以原始筆記為基礎，不要為了看起來豐富加入無關內容。
+3. 整理與補強：保留所有有價值的觀點與資訊；合併重複或意思相近的內容；修正不完整、不通順的句子；調整順序並補上必要的銜接；把過於簡短的想法整理成容易理解的說明。
+4. 依用途調整：使用者有交代就照交代；沒有就自己判斷——教學型照實際操作順序、把步驟說清楚、不省略前置資訊；知識型優先解釋概念與原理、循序理解；心得型保留個人觀察與思考、不要寫成正式報告。
+寫作原則：保留核心想法與立場；不要只是逐條排列，要重新組織成連貫的內容；每段都有明確目的、避免重複；語言自然易懂，不堆砌形容詞或空泛句子；使用者寫的個人經驗照原意保留，不增加不存在的經歷；數據、引用、專有名詞不擅自修改；不確定或缺少的資訊不要猜測或編造，直接寫「此處需要補充資料」。
+使用者有寫想法的段落，要以他的想法為主來整理（可以補充影片內容）。
+
 回傳 JSON，鍵是段落編號：
 ${spec}`;
-  if (tr) return askGemini(env, prompt, { timeout: 60000, maxTokens: 4000 });
+  if (tr) return askGemini(env, prompt, { timeout: 90000, maxTokens: 12000 });
   // 長影片：低畫質、每 5 秒看一張畫面（聲音照常完整聽），快很多也省額度
   const parts = video?.platform === 'YouTube' ? [{ file_data: { file_uri: video.url, mime_type: 'video/*' }, video_metadata: { fps: 0.2 } }] : [];
   try {
-    return await askGemini(env, prompt, { parts, timeout: 90000, maxTokens: 4000, lowMedia: true });
+    return await askGemini(env, prompt, { parts, timeout: 90000, maxTokens: 12000, lowMedia: true });
   } catch (e) {
     if (!parts.length || e.kind === 'quota' || e.kind === 'off') throw e;
     // 影片太長或看不了 → 只用標題／內文再試一次
-    return askGemini(env, prompt + '\n（影片無法讀取，請根據標題盡量整理，不確定的寫「待補」）', { timeout: 25000, maxTokens: 3000 });
+    return askGemini(env, prompt + '\n（影片無法讀取，請根據標題和使用者的想法盡量整理，不確定的寫「此處需要補充資料」）', { timeout: 30000, maxTokens: 6000 });
   }
 }
 
@@ -195,9 +206,11 @@ export function cleanNoteDraft(raw, sections) {
   for (const s of sections) {
     const v = raw?.[s.id];
     if (s.preset === 'point' && Array.isArray(v)) {
-      out[s.id] = v.slice(0, 8).map((p) => ({ kind: 'point', title: str(p?.title, 200), summary: str(p?.summary, 500), subs: (Array.isArray(p?.subs) ? p.subs : []).slice(0, 8).map((x) => ({ title: str(x?.title, 200), text: str(x?.text, 1500), links: [] })) })).filter((p) => p.title || p.subs.length);
+      // 文章型整理：重點最多 10 個、每段說明最多 3000 字（存進 Notion 時會自動切段）
+      out[s.id] = v.slice(0, 10).map((p) => ({ kind: 'point', title: str(p?.title, 200), summary: str(p?.summary, 500), subs: (Array.isArray(p?.subs) ? p.subs : []).slice(0, 8).map((x) => ({ title: str(x?.title, 200), text: str(x?.text, 3000), links: [] })) })).filter((p) => p.title || p.subs.length);
     } else if (s.preset === 'qa' && Array.isArray(v)) {
-      out[s.id] = v.slice(0, 8).map((q) => ({ kind: 'qa', q: str(q?.q, 300), a: str(q?.a, 1500), links: [] })).filter((q) => q.q || q.a);
+      // 每個重點至少 3 題 → 最多留 30 題（和存進 Notion 的上限一樣）
+      out[s.id] = v.slice(0, 30).map((q) => ({ kind: 'qa', q: str(q?.q, 300), a: str(q?.a, 1500), links: [] })).filter((q) => q.q || q.a);
     } else if (!s.preset && v && typeof v.text === 'string') {
       out[s.id] = { text: str(v.text, 3000) };
     }

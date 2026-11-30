@@ -85,3 +85,16 @@ test('AI 撰寫：有逐字稿就不再看影片', async () => {
   assert.equal(sent.contents[0].parts.length, 1);
   assert.match(sent.contents[0].parts[0].text, /\[00:05\] 大家好/);
 });
+
+test('AI 撰寫：照整理方法寫（問答每個重點至少 3 題、答案只能來自筆記、缺資料標示），問答最多留 30 題', async () => {
+  let sent;
+  const qa = Array.from({ length: 35 }, (_, i) => ({ q: '問' + i, a: '答' }));
+  const env = { GEMINI_MODEL: 'm', GEMINI_PROXY: { fetch: async (u, init) => { sent = JSON.parse(init.body); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ A: [{ title: 'H2', subs: [{ title: 'H3', text: 'x'.repeat(2500) }] }], B: qa }) }] } }] })); } } };
+  const secs = [{ id: 'A', text: '課程大綱', preset: 'point', notes: '我覺得第二段最實用' }, { id: 'B', text: '重點回顧', preset: 'qa' }];
+  const raw = await aiWriteNote(env, { title: 'T', video: { platform: 'YouTube', url: 'u' }, sections: secs, transcript: '[00:05] 大家好', hint: '教學文章' });
+  const p = sent.contents[0].parts[0].text;
+  assert.match(p, /至少 3 題/); assert.match(p, /此處需要補充資料/); assert.match(p, /我覺得第二段最實用/); assert.match(p, /教學文章/);
+  assert.equal(sent.generationConfig.maxOutputTokens, 12000);
+  const d = cleanNoteDraft(raw, secs);
+  assert.equal(d.B.length, 30); assert.equal(d.A[0].subs[0].text.length, 2500);
+});
