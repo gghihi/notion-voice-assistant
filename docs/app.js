@@ -994,7 +994,7 @@ function renderTplContent(db) {
   for (const sec of secs) {
     const wrap = el('div', 'tplc-sec'); wrap.append(el('b', '', sec.heading));
     for (const sl of sec.slots) {
-      if (sl.kind === 'text') { const t = el('textarea'); t.rows = 2; t.value = sl.text || ''; t.placeholder = `寫進「${sec.heading}」`; t.oninput = () => { sl.text = t.value; }; wrap.append(t); }
+      if (sl.kind === 'text') { const t = el('textarea'); t.rows = 2; t.value = sl.text || ''; t.placeholder = `寫進「${sec.heading}」（整行貼網址會變成書籤）`; t.oninput = () => { sl.text = t.value; }; wrap.append(t); }
       else if (sl.kind === 'code') { const t = el('textarea', 'code-box'); t.rows = 3; t.value = sl.text || ''; t.placeholder = `${(sl.lang || '純文字').toUpperCase()}（程式碼／文案）`; t.oninput = () => { sl.text = t.value; }; wrap.append(el('span', 'tplc-lang', sl.lang || 'plain text'), t); }
       else if (sl.kind === 'bookmark' || sl.kind === 'video') { const i = el('input'); i.type = 'url'; i.value = sl.url || ''; i.placeholder = sl.kind === 'video' ? '🎬 影片網址（YouTube 等）' : '🔖 網址'; i.oninput = () => { sl.url = i.value.trim(); }; wrap.append(i); }
       else if (sl.kind === 'todo') {
@@ -1024,6 +1024,35 @@ function renderTplContent(db) {
         paint(); wrap.append(imgs);
       }
     }
+    // 每一段都可以另外加：連結（存成書籤，Notion 會顯示網頁預覽卡）＋圖片，放在這一段最後
+    sec.links ||= []; sec.images ||= [];
+    const extra = el('div', 'tplc-extra');
+    const pick = el('input'); pick.type = 'file'; pick.accept = 'image/*'; pick.multiple = true; pick.hidden = true;
+    const paintExtra = () => {
+      extra.innerHTML = '';
+      sec.links.forEach((u, k) => {
+        const row = el('div', 'todo-row');
+        const i = el('input'); i.type = 'url'; i.value = u; i.placeholder = '🔗 貼上網址（會變成書籤）'; i.oninput = () => { sec.links[k] = i.value.trim(); };
+        row.append(el('span', '', '🔖'), i, smallBtn('✕', () => { sec.links.splice(k, 1); paintExtra(); }, 'del-inline'));
+        extra.append(row);
+      });
+      if (sec.images.length) {
+        const imgs = el('div', 'imgs');
+        sec.images.forEach((im, k) => { const f = el('figure', 'img-item'); const p2 = el('img'); p2.src = im.data; f.append(p2, smallBtn('✕', () => { sec.images.splice(k, 1); paintExtra(); }, 'del-mini')); imgs.append(f); });
+        extra.append(imgs);
+      }
+      const btns = el('div', 'tplc-btns');
+      btns.append(
+        smallBtn('🔗 連結', () => { sec.links.push(''); paintExtra(); extra.querySelector('.todo-row:last-of-type input')?.focus(); }, 'add-btn tiny'),
+        smallBtn('📷 圖片', () => pick.click(), 'add-btn tiny'), pick);
+      extra.append(btns);
+    };
+    pick.onchange = async () => {
+      const files = [...pick.files].slice(0, 10 - sec.images.length); pick.value = '';
+      for (const f of files) { try { sec.images.push({ data: (await prepareImage(f, false)).data }); } catch (e) { msg(e.message); } }
+      paintExtra();
+    };
+    paintExtra(); wrap.append(extra);
     box.append(wrap);
   }
 }
@@ -1045,7 +1074,12 @@ async function collectTplContent(db) {
         slots.push(ups);
       } else slots.push(v);
     }
-    if (any) out.push({ heading: sec.heading, slots });
+    const links = (sec.links || []).filter((u) => /^https?:\/\/\S+$/.test(u));
+    const images = [];
+    for (const [k, im] of (sec.images || []).entries()) { msg(`上傳圖片 ${k + 1}/${sec.images.length}…`); images.push({ uploadId: (await api('/api/upload', { dataUrl: im.data })).uploadId }); }
+    const entry = { heading: sec.heading, slots };
+    if (links.length || images.length) { entry.extra = { links, images }; any = true; }
+    if (any) out.push(entry);
   }
   return out;
 }

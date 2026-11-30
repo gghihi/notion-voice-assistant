@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { slotsOf, publicOutline, fillTemplate } from '../src/templatefill.js';
+import { slotsOf, publicOutline, fillTemplate, textBlocks, extraBlocks } from '../src/templatefill.js';
 
 const rt = (t) => [{ plain_text: t }];
 const H = (id, t) => ({ id, type: 'heading_1', heading_1: { rich_text: rt(t) } });
@@ -40,4 +40,25 @@ test('填進頁面：刪掉格子原本的區塊，在原位置放新的', async
   assert.equal(ins[0][2].after, 'h2');
   assert.deepEqual(ins[0][2].children.map((b) => [b.to_do.rich_text[0].text.content, b.to_do.checked]), [['行動電源', true], ['水壺', false]]);
   assert.equal(ins[1][2].after, 'h1');
+});
+
+test('文字格子：整行只有網址的變成書籤', () => {
+  const b = textBlocks('看這個\nhttps://example.com/a \n\n說明');
+  assert.deepEqual(b.map((x) => x.type), ['paragraph', 'bookmark', 'paragraph']);
+  assert.equal(b[1].bookmark.url, 'https://example.com/a');
+});
+
+test('段落最後另外加書籤和圖片', async () => {
+  assert.deepEqual(extraBlocks({ links: ['不是網址', 'https://a.com'], images: [{ uploadId: 'bad' }, { uploadId: '0123456789abcdef0123456789abcdef' }] }).map((x) => x.type), ['bookmark', 'image']);
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push([init.method, url.replace('https://api.notion.com/v1', ''), init.body && JSON.parse(init.body)]);
+    if (init.method === 'GET') return new Response(JSON.stringify({ results: TPL }));
+    return new Response('{}');
+  };
+  await fillTemplate({ NOTION_TOKEN: 'x' }, 'PAGE', [{ heading: '記得帶的東西：', slots: [null], extra: { links: ['https://a.com'] } }]);
+  const ins = calls.filter((c) => c[0] === 'PATCH');
+  assert.equal(ins.length, 1);
+  assert.equal(ins[0][2].after, 't2');
+  assert.equal(ins[0][2].children[0].bookmark.url, 'https://a.com');
 });

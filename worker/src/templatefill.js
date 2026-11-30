@@ -47,19 +47,39 @@ const todoBlocks = (items) => (Array.isArray(items) ? items : []).filter((i) => 
 /** 一個格子要放進 Notion 的新區塊；null＝不動 */
 function blocksFor(slot, value) {
   if (value == null) return null;
-  if (slot.kind === 'text') return typeof value === 'string' ? paragraphs(value).filter((p) => p.paragraph.rich_text.length) : null;
+  if (slot.kind === 'text') return typeof value === 'string' ? textBlocks(value) : null;
   if (slot.kind === 'todo') return todoBlocks(value);
   if (slot.kind === 'code') return typeof value === 'string' ? [{ object: 'block', type: 'code', code: { language: slot.lang || 'plain text', rich_text: rt(value) } }] : null;
   if (slot.kind === 'bookmark') return typeof value === 'string' && /^https?:\/\/\S+$/.test(value.trim()) ? [{ object: 'block', type: 'bookmark', bookmark: { url: value.trim() } }] : null;
   if (slot.kind === 'video') return typeof value === 'string' && /^https:\/\/\S+$/.test(value.trim()) ? [{ object: 'block', type: 'video', video: { type: 'external', external: { url: value.trim() } } }] : null;
-  if (slot.kind === 'image') return Array.isArray(value) ? value.filter((v) => /^[0-9a-f-]{32,36}$/i.test(v?.uploadId || '')).slice(0, 10)
-    .map((v) => ({ object: 'block', type: 'image', image: { type: 'file_upload', file_upload: { id: v.uploadId }, caption: rt(v.caption) } })) : null;
+  if (slot.kind === 'image') return Array.isArray(value) ? imageBlocks(value) : null;
   return null;
+}
+
+const URL_RE = /^https?:\/\/\S+$/;
+/** 文字格子：一般文字變段落；整行只有網址的變成書籤（Notion 會顯示網頁預覽卡） */
+export function textBlocks(value) {
+  return paragraphs(value).map((p) => {
+    const t = p.paragraph.rich_text.map((x) => x.text.content).join('').trim();
+    return URL_RE.test(t) ? { object: 'block', type: 'bookmark', bookmark: { url: t } } : p;
+  }).filter((b) => b.type === 'bookmark' || b.paragraph.rich_text.length);
+}
+function imageBlocks(list) {
+  return (Array.isArray(list) ? list : []).filter((v) => /^[0-9a-f-]{32,36}$/i.test(v?.uploadId || '')).slice(0, 10)
+    .map((v) => ({ object: 'block', type: 'image', image: { type: 'file_upload', file_upload: { id: v.uploadId }, caption: rt(v.caption) } }));
+}
+/** 段落最後另外加的東西：書籤（網址）＋圖片 */
+export function extraBlocks(extra) {
+  if (!extra || typeof extra !== 'object') return [];
+  const links = (Array.isArray(extra.links) ? extra.links : []).map((u) => String(u || '').trim()).filter((u) => URL_RE.test(u)).slice(0, 10)
+    .map((url) => ({ object: 'block', type: 'bookmark', bookmark: { url } }));
+  return [...links, ...imageBlocks(extra.images)];
 }
 
 /**
  * 用範本建好頁面後，把 APP 填的內容放進去。
- * content：[{ heading, slots: [值, 值…] }]（照範本格子的順序）
+ * content：[{ heading, slots: [值, 值…], extra: { links: [網址], images: [{ uploadId }] } }]
+ *   slots 照範本格子的順序；extra＝另外加在這一段最後的書籤和圖片
  * 做法：找到同名段落的同一個格子 → 刪掉那個格子原本的區塊（空白段落、範本預設清單…）→ 在原位置放新的
  */
 export async function fillTemplate(env, pageId, content) {
@@ -67,11 +87,12 @@ export async function fillTemplate(env, pageId, content) {
   for (const c of content.slice(0, 30)) {
     const blocks = await listChildren(env, pageId); // 每段重新讀一次位置
     const sec = slotsOf(blocks).find((s) => s.heading === c?.heading);
-    if (!sec || sec.toggle || !Array.isArray(c.slots)) continue;
+    if (!sec || sec.toggle) continue;
+    const vals = Array.isArray(c.slots) ? c.slots : [];
     // 從後面的格子往前處理，前面格子的位置才不會跑掉
-    for (let i = Math.min(sec.slots.length, c.slots.length) - 1; i >= 0; i--) {
+    for (let i = Math.min(sec.slots.length, vals.length) - 1; i >= 0; i--) {
       const slot = sec.slots[i];
-      const nb = blocksFor(slot, c.slots[i]);
+      const nb = blocksFor(slot, vals[i]);
       if (!nb) continue;
       // 新區塊放在：這個格子第一個區塊的前一個；格子是空的就放在段落最後
       const idx = slot.ids.length ? blocks.findIndex((b) => b.id === slot.ids[0]) : -1;
@@ -83,6 +104,15 @@ export async function fillTemplate(env, pageId, content) {
       }
       for (const id of slot.ids) await deleteBlock(env, id);
       if (nb.length) await insertAfter(env, pageId, prev || sec.id, nb);
+    }
+    // 另外加的書籤／圖片：重新讀位置，放在這一段最後
+    const extra = extraBlocks(c.extra);
+    if (extra.length) {
+      const now = await listChildren(env, pageId);
+      let j = now.findIndex((b) => b.id === sec.id);
+      if (j < 0) continue;
+      while (j + 1 < now.length && !isHeading(now[j + 1])) j++;
+      await insertAfter(env, pageId, now[j].id, extra);
     }
   }
 }

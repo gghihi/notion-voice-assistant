@@ -391,6 +391,8 @@ body[data-tab="org"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 .todo-row { display:flex; gap:8px; align-items:center; }
 .todo-row input[type="checkbox"] { width:22px; height:22px; flex:none; accent-color:var(--accent); }
 .todo-row input:not([type="checkbox"]) { flex:1; padding:7px 10px; }
+.tplc-extra { display:grid; gap:6px; }
+.tplc-btns { display:flex; gap:8px; flex-wrap:wrap; }
 .ai-tag { margin-left:6px; padding:1px 8px; font-size:11px; font-weight:900; border:1.5px solid var(--ink); border-radius:999px; background:var(--yellow); color:#111; }
 .summary-box { background:#fbf0e2 !important; min-height:52px !important; }
 :root[data-theme="dark"] .summary-box { background:#3a2c1c !important; }
