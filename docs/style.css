@@ -337,6 +337,17 @@ body[data-tab="org"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 /* 截圖按鈕列 */
 .snap-row { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin:-4px 0 12px; }
 .snap-row .snap-btn { margin:0; }
+.snap-btn:disabled { opacity:.5; }
+/* 逐字稿（只在 APP 參考，不存進 Notion） */
+.transcript { margin:0 0 12px; border:2px solid var(--ink); border-radius:12px; background:var(--paper); box-shadow:var(--shadow-sm); }
+.transcript summary { padding:10px 12px; font-weight:900; cursor:pointer; }
+.transcript .tr-note { font-weight:600; font-size:12px; color:var(--text-2); }
+.transcript #trStatus { margin:0 12px 8px; }
+.transcript #trStatus:empty { display:none; }
+.tr-lines { max-height:260px; overflow-y:auto; padding:0 12px 12px; display:grid; gap:6px; font-size:15px; line-height:1.55; }
+.tr-line { display:flex; gap:8px; align-items:baseline; }
+.tr-time { flex:none; border:1.5px solid var(--ink); border-radius:8px; padding:1px 6px; background:var(--yellow-soft); color:var(--text); font-size:12px; font-weight:800; font-variant-numeric:tabular-nums; }
+.tr-line span { word-break:break-word; }
 .after-fs { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 12px; padding:10px 12px; border:2px dashed var(--ink); border-radius:12px; background:var(--yellow-soft); font-weight:700; }
 .after-fs .pill { padding:6px 12px; font-size:14px; }
 /* 全螢幕截圖模式：影片填滿整個畫面 */

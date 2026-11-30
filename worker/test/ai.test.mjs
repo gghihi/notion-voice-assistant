@@ -63,3 +63,25 @@ test('Google 太忙（503）會自動再試一次', async () => {
   assert.deepEqual(await askGemini(env, 'x'), { ok: 1 });
   assert.equal(n, 2);
 });
+
+import { aiTranscript, parseTranscript } from '../src/ai.js';
+test('逐字稿：YouTube 交給 Gemini 聽寫，回傳文字、拆成時間點＋內容', async () => {
+  let sent;
+  const text = '[00:05] 大家好\n[01:02:03] 今天介紹\n接著上一句\n\n[3:15] 第三句';
+  const env = { GEMINI_MODEL: 'm', GEMINI_PROXY: { fetch: async (u, init) => { sent = JSON.parse(init.body); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })); } } };
+  const lines = await aiTranscript(env, { platform: 'YouTube', url: 'https://www.youtube.com/watch?v=abc' });
+  assert.equal(sent.contents[0].parts[0].file_data.file_uri, 'https://www.youtube.com/watch?v=abc');
+  assert.equal(sent.generationConfig.responseMimeType, 'text/plain');
+  assert.deepEqual(lines, [{ t: 5, text: '大家好' }, { t: 3723, text: '今天介紹 接著上一句' }, { t: 195, text: '第三句' }]);
+});
+test('逐字稿：不是 YouTube 不做；沒有時間點的開頭也保留', async () => {
+  await assert.rejects(aiTranscript({}, { platform: 'IG', url: 'x' }), (e) => e.detail === 'not_youtube');
+  assert.deepEqual(parseTranscript('（這支影片沒有說話的內容）'), [{ t: null, text: '（這支影片沒有說話的內容）' }]);
+});
+test('AI 撰寫：有逐字稿就不再看影片', async () => {
+  let sent;
+  const env = { GEMINI_MODEL: 'm', GEMINI_PROXY: { fetch: async (u, init) => { sent = JSON.parse(init.body); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"C":{"text":"心得"}}' }] } }] })); } } };
+  await aiWriteNote(env, { title: 'T', video: { platform: 'YouTube', url: 'u' }, sections: [{ id: 'C', text: '總結', preset: null }], transcript: '[00:05] 大家好' });
+  assert.equal(sent.contents[0].parts.length, 1);
+  assert.match(sent.contents[0].parts[0].text, /\[00:05\] 大家好/);
+});

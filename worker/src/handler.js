@@ -8,7 +8,7 @@ import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange } from './notes.js';
 import { detect, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { parseWhen, twIso } from './when.js';
-import { aiTask, aiSuggest, aiNotice, aiWriteNote, cleanNoteDraft, aiPickTemplate } from './ai.js';
+import { aiTask, aiSuggest, aiNotice, aiWriteNote, cleanNoteDraft, aiPickTemplate, aiTranscript } from './ai.js';
 
 
 const store = (env) => env.STORE.get(env.STORE.idFromName('main'));
@@ -156,10 +156,29 @@ export default {
         let caption = null;
         if (video && video.platform !== 'YouTube') { try { caption = (await fetchInfo(video)).caption; } catch {} }
         try {
-          const raw = await aiWriteNote(env, { title: item.title, video, caption, sections, hint: body.hint });
+          const raw = await aiWriteNote(env, { title: item.title, video, caption, sections, hint: body.hint, transcript: video?.platform === 'YouTube' ? body.transcript : null });
           return json({ draft: cleanNoteDraft(raw, sections) }, 200, h);
         } catch (e) {
           if (e.kind) return json({ error: aiNotice(e) || 'AI 小幫手已關閉' }, 503, h);
+          throw e;
+        }
+      }
+      if (url.pathname === '/api/organize/transcript' && req.method === 'POST') {
+        // 逐字稿：只回給 APP 寫筆記時參考，不存進 Notion（目前只支援 YouTube）
+        const body = await readJson(req);
+        const item = await store(env).getOrganize(body?.id);
+        const pid = item && pageIdFromUrl(item.url);
+        if (!pid) return json({ error: '找不到這筆，可能已經超過 7 天' }, 404, h);
+        const page = await getPage(env, pid).catch(() => null);
+        const link = page?.properties?.['相關連結']?.url;
+        const video = link ? await resolveShare(detect(link)) : null;
+        if (video?.platform !== 'YouTube') return json({ error: '目前只有 YouTube 影片可以產生逐字稿' }, 400, h);
+        try {
+          const lines = await aiTranscript(env, video);
+          if (!lines.length) return json({ error: 'AI 沒聽出內容，可以等一下再試' }, 503, h);
+          return json({ lines }, 200, h);
+        } catch (e) {
+          if (e.kind) return json({ error: e.detail === 'timeout' ? '影片太長，AI 來不及聽完，可以等一下再試' : (aiNotice(e) || 'AI 小幫手已關閉') }, 503, h);
           throw e;
         }
       }

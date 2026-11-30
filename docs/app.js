@@ -189,6 +189,7 @@ async function openNote(it) {
   if (video?.platform === 'IG' || video?.platform === 'Threads') $('notePlayer').classList.add('tall'); else $('notePlayer').classList.remove('tall');
   ytId = video?.platform === 'YouTube' ? video.id : null; ytTime = 0; curTarget = null;
   $('snapRow').hidden = !src;
+  setupTranscript();
   const fr = $('notePlayer').querySelector('iframe'); if (fr) fr.addEventListener('load', () => { listenYouTube(); setTimeout(listenYouTube, 1500); });
   box.innerHTML = '';
   // 已經存進 Notion 的筆記先讀出來，可以直接修改（有沒存的草稿就先用草稿）
@@ -411,6 +412,65 @@ function listenYouTube() { // 請 YouTube 播放器回報目前時間
   const f = $('notePlayer').querySelector('iframe');
   if (f) f.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*');
 }
+// ===== 逐字稿（只有 YouTube）：按按鈕請 AI 聽寫，只在 APP 參考，不存進 Notion =====
+// 存在這支手機上（以影片編號分），下次打開同一支影片不用再花 AI 額度；最多留 8 支
+let trLines = null;
+const trKey = (id) => 'tr1-' + id;
+const fmtTime = (t) => {
+  const s = Math.max(0, Math.floor(t)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), p = (n) => String(n).padStart(2, '0');
+  return h ? `${h}:${p(m)}:${p(s % 60)}` : `${p(m)}:${p(s % 60)}`;
+};
+function setupTranscript() {
+  trLines = null;
+  if (ytId) { try { trLines = JSON.parse(localStorage.getItem(trKey(ytId)) || 'null')?.lines || null; } catch {} }
+  $('trBtn').hidden = !ytId; $('trBtn').disabled = false;
+  $('trBtn').textContent = trLines ? '🔄 重新產生逐字稿' : '📜 產生逐字稿';
+  $('trStatus').textContent = '';
+  renderTranscript();
+}
+function renderTranscript() {
+  const box = $('trLines'); box.innerHTML = '';
+  $('trBox').hidden = !ytId || (!trLines?.length && !$('trStatus').textContent);
+  for (const ln of trLines || []) {
+    const row = document.createElement('div'); row.className = 'tr-line';
+    if (typeof ln.t === 'number') {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'tr-time'; b.textContent = fmtTime(ln.t); b.title = '跳到這裡播放';
+      b.onclick = () => { ytCommandArgs('seekTo', [ln.t, true]); ytCommand('playVideo'); };
+      row.append(b);
+    }
+    const s = document.createElement('span'); s.textContent = ln.text; row.append(s);
+    box.append(row);
+  }
+}
+// 給 AI 撰寫參考的文字版
+const transcriptText = () => (trLines || []).map((l) => (typeof l.t === 'number' ? `[${fmtTime(l.t)}] ` : '') + l.text).join('\n');
+function keepTranscript(id, lines) {
+  try {
+    localStorage.setItem(trKey(id), JSON.stringify({ at: Date.now(), lines }));
+    const all = Object.keys(localStorage).filter((k) => k.startsWith('tr1-'))
+      .map((k) => { try { return [k, JSON.parse(localStorage.getItem(k)).at || 0]; } catch { return [k, 0]; } })
+      .sort((a, b) => b[1] - a[1]);
+    all.slice(8).forEach(([k]) => localStorage.removeItem(k)); // 太舊的刪掉，不佔手機空間
+  } catch {}
+}
+$('trBtn').onclick = async () => {
+  if (!noteItem || !ytId) return;
+  if (trLines && !confirm('重新產生會再用一次 AI 額度，確定嗎？')) return;
+  const it = noteItem, vid = ytId;
+  $('trBtn').disabled = true;
+  $('trStatus').textContent = '📜 AI 正在聽影片…（長影片最多約 2 分鐘，可以先邊看邊寫）';
+  renderTranscript(); $('trBox').open = true;
+  try {
+    const { lines } = await api('/api/organize/transcript', { id: it.id });
+    if (noteItem !== it) return;
+    trLines = lines; keepTranscript(vid, lines);
+    $('trStatus').textContent = '';
+    $('trBtn').textContent = '🔄 重新產生逐字稿';
+    msg('📜 逐字稿好了！點時間可以跳到那裡播放，AI 撰寫也會參考它');
+  } catch (e) { if (noteItem === it) $('trStatus').textContent = '🤖 ' + e.message; }
+  finally { if (noteItem === it) { $('trBtn').disabled = false; renderTranscript(); } }
+};
+
 // 沒點選格子時，放到最後一個小重點（或最後一個問題）
 function fallbackTarget() {
   const all = Object.values(noteItems).flat().filter((x) => !x.locked);
@@ -633,11 +693,12 @@ async function runAi(only) {
   if (!noteItem) return;
   const it = noteItem;
   $('aiGo').disabled = true;
-  const dots = ['看影片中', '整理重點中', '照範本排版中', '快好了'];
-  let k = 0; $('aiStatus').textContent = '✨ ' + dots[0] + '…（長影片最多約 1～2 分鐘）';
+  const transcript = trLines?.length ? transcriptText() : undefined; // 有逐字稿就交給 AI，不用再看一次影片
+  const dots = [transcript ? '讀逐字稿中' : '看影片中', '整理重點中', '照範本排版中', '快好了'];
+  let k = 0; $('aiStatus').textContent = '✨ ' + dots[0] + '…' + (transcript ? '' : '（長影片最多約 1～2 分鐘）');
   const timer = setInterval(() => { k = Math.min(k + 1, dots.length - 1); $('aiStatus').textContent = '✨ ' + dots[k] + '…'; }, 9000);
   try {
-    const { draft } = await api('/api/organize/ai', { id: it.id, hint: $('aiHint').value.trim(), notes: sectionNotes, only });
+    const { draft } = await api('/api/organize/ai', { id: it.id, hint: $('aiHint').value.trim(), notes: sectionNotes, only, transcript });
     if (noteItem !== it) return;
     // 把 AI 草稿加進筆記本（加在原本內容後面，不蓋掉你寫的），再切回手動模式
     const sec = {};

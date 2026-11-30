@@ -11,7 +11,7 @@ async function callModel(env, model, prompt, fast = true, opts = {}) {
   const body = JSON.stringify({
     contents: [{ role: 'user', parts: [...(opts.parts || []), { text: prompt }] }],
     // 分類、取標題這種小事不需要「先想一想」，關掉可以快好幾秒
-    generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: opts.maxTokens || 600, ...(fast ? { thinkingConfig: { thinkingBudget: 0 } } : {}), ...(opts.lowMedia ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' } : {}) },
+    generationConfig: { temperature: 0.2, responseMimeType: opts.text ? 'text/plain' : 'application/json', maxOutputTokens: opts.maxTokens || 600, ...(fast ? { thinkingConfig: { thinkingBudget: 0 } } : {}), ...(opts.lowMedia ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' } : {}) },
   });
   const path = `/v1beta/models/${model}:generateContent`;
   const signal = AbortSignal.timeout ? AbortSignal.timeout(opts.timeout || 8000) : undefined;
@@ -22,6 +22,7 @@ async function callModel(env, model, prompt, fast = true, opts = {}) {
   if (!res.ok) throw new AiError('fail', String(res.status));
   const data = await res.json();
   const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || '';
+  if (opts.text) { if (!text.trim()) throw new AiError('fail', 'empty'); return text; } // 逐字稿：直接回傳文字（太長被截斷也還能用前面的部分）
   try { return JSON.parse(text.replace(/^```(json)?|```$/g, '').trim()); } catch { throw new AiError('fail', 'format'); }
 }
 
@@ -125,7 +126,9 @@ ${optionsText(fields, cfg.allow)}`;
  * YouTube 直接把影片交給 Gemini 看；IG／Threads 用貼文內文。
  * sections：[{ id, text, preset }]；回傳 { [段落id]: items 或 { text } }
  */
-export async function aiWriteNote(env, { title, video, caption, sections, hint }) {
+export async function aiWriteNote(env, { title, video, caption, sections, hint, transcript }) {
+  // 有逐字稿就把逐字稿交給 AI，不用再看一次影片（快很多也省額度）
+  const tr = typeof transcript === 'string' ? transcript.trim().slice(0, 40000) : '';
   // 使用者在 AI 模式對單一段落打的字／說的話
   const said = sections.filter((s) => s.notes).map((s) => `段落「${s.text}」使用者的想法：「${String(s.notes).slice(0, 1500)}」`).join('\n');
   const spec = sections.map((s) => s.preset === 'point'
@@ -135,10 +138,11 @@ export async function aiWriteNote(env, { title, video, caption, sections, hint }
       : `"${s.id}": 段落「${s.text}」→ {"text": 這一段要寫的內容（可多行）}`).join('\n');
   const prompt = `你是筆記整理助理，用繁體中文、白話、條理清楚地幫使用者把影片整理成筆記。
 影片標題：「${title || ''}」
-${caption ? `貼文內文：「${caption.slice(0, 2500)}」\n` : ''}${hint ? `使用者特別交代：「${String(hint).slice(0, 500)}」\n` : ''}${said ? said + '\n使用者有寫想法的段落，要以他的想法為主來整理（可以補充影片內容）。\n' : ''}
-請只根據影片（或內文）和使用者的想法來寫，沒提到的不要編。
+${caption ? `貼文內文：「${caption.slice(0, 2500)}」\n` : ''}${tr ? `影片逐字稿（[分:秒] 是時間點）：\n${tr}\n\n` : ''}${hint ? `使用者特別交代：「${String(hint).slice(0, 500)}」\n` : ''}${said ? said + '\n使用者有寫想法的段落，要以他的想法為主來整理（可以補充影片內容）。\n' : ''}
+請只根據影片（或內文、逐字稿）和使用者的想法來寫，沒提到的不要編。
 回傳 JSON，鍵是段落編號：
 ${spec}`;
+  if (tr) return askGemini(env, prompt, { timeout: 60000, maxTokens: 4000 });
   // 長影片：低畫質、每 5 秒看一張畫面（聲音照常完整聽），快很多也省額度
   const parts = video?.platform === 'YouTube' ? [{ file_data: { file_uri: video.url, mime_type: 'video/*' }, video_metadata: { fps: 0.2 } }] : [];
   try {
@@ -148,6 +152,40 @@ ${spec}`;
     // 影片太長或看不了 → 只用標題／內文再試一次
     return askGemini(env, prompt + '\n（影片無法讀取，請根據標題盡量整理，不確定的寫「待補」）', { timeout: 25000, maxTokens: 3000 });
   }
+}
+
+/**
+ * 逐字稿：把 YouTube 影片交給 Gemini 聽寫（只給 APP 寫筆記時參考，不存進 Notion）。
+ * 回傳 [{ t: 秒數, text }]
+ */
+export async function aiTranscript(env, video) {
+  if (video?.platform !== 'YouTube') throw new AiError('fail', 'not_youtube');
+  const prompt = `請把這支影片裡說的話完整聽寫成逐字稿。
+規則：
+- 照原本的語言寫；中文一律用繁體中文（台灣用語），英文就寫英文，不要翻譯。
+- 一行一句或一小段，每行開頭放這句話開始的時間點，格式：[分:秒]，超過一小時用 [時:分:秒]。例：[03:15] 今天要介紹的是…
+- 只寫說出來的話，不要摘要、不要加評論、不要加標題或其他說明。
+- 沒有人說話的段落直接跳過；整支影片都沒有人說話，就只回「（這支影片沒有說話的內容）」。`;
+  const parts = [{ file_data: { file_uri: video.url, mime_type: 'video/*' }, video_metadata: { fps: 0.2 } }];
+  const raw = await askGemini(env, prompt, { parts, text: true, timeout: 120000, maxTokens: 32000, lowMedia: true });
+  return parseTranscript(raw);
+}
+
+/** 把「[03:15] 內容」一行一行拆開；沒有時間點的行接在上一行後面 */
+export function parseTranscript(raw) {
+  const lines = [];
+  for (const row of String(raw || '').replace(/```\w*/g, '').split(/\r?\n/)) {
+    const s = row.trim();
+    if (!s) continue;
+    const m = s.match(/^\[?((?:\d{1,2}:)?\d{1,2}:\d{2})\]?\s*[-–:：]?\s*(.*)$/);
+    if (m) {
+      const t = m[1].split(':').map(Number).reduce((a, b) => a * 60 + b, 0);
+      if (m[2]) lines.push({ t, text: m[2].slice(0, 800) });
+    } else if (lines.length) lines[lines.length - 1].text = (lines[lines.length - 1].text + ' ' + s).slice(0, 800);
+    else lines.push({ t: null, text: s.slice(0, 800) });
+    if (lines.length >= 3000) break;
+  }
+  return lines;
 }
 
 /** 整理 AI 回傳的草稿，只留格式正確的部分 */

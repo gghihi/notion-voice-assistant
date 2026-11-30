@@ -153,7 +153,13 @@
     <div class="player" id="notePlayer" hidden></div>
     <div class="snap-row" id="snapRow" hidden>
       <button type="button" class="snap-btn" id="fsBtn">⛶ 全螢幕截圖模式</button>
+      <button type="button" class="snap-btn" id="trBtn" hidden>📜 產生逐字稿</button>
     </div>
+    <details class="transcript" id="trBox" hidden open>
+      <summary>📜 逐字稿 <span class="tr-note">只在 APP 參考，不會存進 Notion</span></summary>
+      <p class="hint" id="trStatus"></p>
+      <div class="tr-lines" id="trLines"></div>
+    </details>
     <input type="file" id="imgPick" accept="image/*" hidden>
     <div class="ai-panel" id="aiPanel" hidden>
       <button type="button" class="big-mic" id="aiHintMic" aria-label="按一下用說的交代 AI">🎤</button>
