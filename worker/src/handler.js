@@ -14,6 +14,8 @@ import { aiTask, aiSuggest, aiNotice, aiWriteNote, cleanNoteDraft, aiPickTemplat
 const store = (env) => env.STORE.get(env.STORE.idFromName('main'));
 
 const MAX_TEXT = 5000;
+// 整理庫裡找不到這一筆（在 Notion 刪掉了，或存進來超過 7 天）
+const GONE_MSG = '這筆已經不在整理庫了（可能在 Notion 刪掉了，或存進來超過 7 天），請回整理庫重新打開';
 
 function cors(env, origin) {
   const allowed = origin === env.ALLOWED_ORIGIN || /^http:\/\/localhost:\d+$/.test(origin || '') && env.ALLOW_LOCALHOST === '1';
@@ -125,8 +127,10 @@ export default {
         // 讀出這一頁的範本格式（段落標題），讓 APP 照格式分段填
         const item = await store(env).getOrganize(url.searchParams.get('id'));
         const pid = item && pageIdFromUrl(item.url);
-        if (!pid) return json({ error: '找不到這筆，可能已經超過 7 天' }, 404, h);
+        if (!pid) return json({ error: GONE_MSG, gone: true }, 404, h);
         const [blocks, page] = await Promise.all([listChildren(env, pid), getPage(env, pid).catch(() => null)]);
+        // 這一頁在 Notion 已經刪掉（在垃圾桶）：順便從整理庫拿掉，請使用者回整理庫
+        if (page?.in_trash || page?.archived) { await store(env).deleteOrganize(item.id); return json({ error: GONE_MSG, gone: true }, 404, h); }
         const video = page?.properties?.['相關連結']?.url || null;
         // 每一段順便讀出已經寫好的筆記（可以在 APP 裡修改）
         const sections = [];
@@ -148,7 +152,7 @@ export default {
         const body = await readJson(req);
         const item = await store(env).getOrganize(body?.id);
         const pid = item && pageIdFromUrl(item.url);
-        if (!pid) return json({ error: '找不到這筆，可能已經超過 7 天' }, 404, h);
+        if (!pid) return json({ error: GONE_MSG, gone: true }, 404, h);
         const [blocks, page] = await Promise.all([listChildren(env, pid), getPage(env, pid).catch(() => null)]);
         const link = page?.properties?.['相關連結']?.url;
         const video = link ? await resolveShare(detect(link)) : null;
@@ -179,7 +183,7 @@ export default {
         const body = await readJson(req);
         const item = await store(env).getOrganize(body?.id);
         const pid = item && pageIdFromUrl(item.url);
-        if (!pid) return json({ error: '找不到這筆，可能已經超過 7 天' }, 404, h);
+        if (!pid) return json({ error: GONE_MSG, gone: true }, 404, h);
         const page = await getPage(env, pid).catch(() => null);
         const link = page?.properties?.['相關連結']?.url;
         const video = link ? await resolveShare(detect(link)) : null;
@@ -210,7 +214,7 @@ export default {
         // 只能寫進「整理庫裡有的」頁面
         const item = await store(env).getOrganize(body.id);
         const pid = item && pageIdFromUrl(item.url);
-        if (!pid) return json({ error: '找不到這筆，可能已經超過 7 天' }, 404, h);
+        if (!pid) return json({ error: GONE_MSG, gone: true }, 404, h);
         // 照範本格式：寫進各自的段落（收合的放進裡面；一般標題插在該段最後面）
         if (sections.length || items.length || plainEdits.length || anyDelete) {
           let blocks = await listChildren(env, pid);
@@ -298,7 +302,7 @@ export default {
         const body = await readJson(req);
         const item = await store(env).getOrganize(body?.id);
         const pid = item && pageIdFromUrl(item.url);
-        if (!item) return json({ error: '找不到這筆，可能已經超過 7 天' }, 404, h);
+        if (!item) return json({ error: GONE_MSG, gone: true }, 404, h);
         if (pid) { try { await trashPage(env, pid); } catch (e) { if (e.status !== 404) throw e; } }
         await store(env).deleteOrganize(item.id);
         return json({ ok: true }, 200, h);
@@ -309,7 +313,7 @@ export default {
         // 只能改「整理庫裡有的」頁面
         const item = patch && await store(env).getOrganize(body.id);
         const pid = item && pageIdFromUrl(item.url);
-        if (!pid) return json({ error: '找不到這筆，可能已經超過 7 天' }, 404, h);
+        if (!pid) return json({ error: GONE_MSG, gone: true }, 404, h);
         const fields = await cachedFields(env, 'knowledge');
         const props = { ...patch };
         if (!fields.some((f) => f.name === '觀看性質')) delete props.觀看性質;

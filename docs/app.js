@@ -180,7 +180,8 @@ async function openNote(it) {
   $('noteSheet').hidden = false; $('noteBg').hidden = false;
   setMode(false); $('aiStatus').textContent = ''; $('aiHint').value = '';
   let video = null;
-  try { const o = await api('/api/organize/outline?id=' + it.id); noteSections = o.sections; video = o.video; } catch { noteSections = []; }
+  try { const o = await api('/api/organize/outline?id=' + it.id); noteSections = o.sections; video = o.video; }
+  catch (e) { if (noteGone(e)) return; noteSections = []; }
   if (noteItem !== it) return;
   // 影片放在筆記本最上面，邊看邊寫（往下捲也會黏在上方）
   const src = embedSrc(video);
@@ -466,7 +467,7 @@ async function genTranscript(it) {
     $('trStatus').textContent = '';
     $('trBtn').textContent = '🔄 重新產生逐字稿';
     return true;
-  } catch (e) { if (noteItem === it) $('trStatus').textContent = '🤖 ' + e.message; return false; }
+  } catch (e) { if (noteGone(e)) return false; if (noteItem === it) $('trStatus').textContent = '🤖 ' + e.message; return false; }
   finally { if (noteItem === it) { $('trBtn').disabled = false; renderTranscript(); } }
 }
 $('trBtn').onclick = async () => {
@@ -744,7 +745,7 @@ async function runAi(only) {
     await openNote(it); // 用剛剛的草稿重新排版
     setMode(true); // 留在 AI 模式，下面直接看到寫好的樣子
     msg('✨ AI 寫好了！下面是筆記的樣子，要改就切到「手動撰寫」，沒問題就按「存起來」');
-  } catch (e) { $('aiStatus').textContent = '🤖 ' + e.message; }
+  } catch (e) { if (!noteGone(e)) $('aiStatus').textContent = '🤖 ' + e.message; }
   finally { clearInterval(timer); $('aiGo').disabled = false; }
 }
 
@@ -861,6 +862,12 @@ async function saveNote(markDone) {
 $('noteSave').onclick = () => saveNote(false);
 $('noteSaveDone').onclick = () => saveNote(true);
 
+// 整理庫裡已經沒有這一筆（在 Notion 刪掉了或超過 7 天）：關掉筆記本、說明原因、重新讀整理庫
+function noteGone(e) {
+  if (!e?.gone) return false;
+  closeNote(); loadOrganize(); msg('🗂️ ' + e.message);
+  return true;
+}
 async function loadOrganize() {
   if (!getToken()) return;
   $('orgList').innerHTML = '<p class="empty-org">讀取中…</p>';
@@ -1084,7 +1091,7 @@ async function api(path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/api/login') { setToken(null); show(); }
-  if (!res.ok) throw new Error(data.error || '發生錯誤');
+  if (!res.ok) { const err = new Error(data.error || '發生錯誤'); err.gone = !!data.gone; throw err; } // gone：整理庫裡已經沒有這一筆
   return data;
 }
 
