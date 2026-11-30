@@ -868,6 +868,10 @@ function noteGone(e) {
   closeNote(); loadOrganize(); msg('🗂️ ' + e.message);
   return true;
 }
+// 從別的 APP（例如 Notion）切回來時，如果正在看整理庫就重新讀一次，避免看到已經刪掉的舊卡片
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !$('tab-org').hidden && $('noteSheet').hidden) loadOrganize();
+});
 async function loadOrganize() {
   if (!getToken()) return;
   $('orgList').innerHTML = '<p class="empty-org">讀取中…</p>';
