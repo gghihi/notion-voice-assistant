@@ -285,6 +285,10 @@ body[data-tab="org"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 .mode-seg button.on { background:var(--yellow); color:#111; }
 .ai-panel { display:grid; gap:12px; }
 .ai-go { padding:12px; font-size:16px; }
+.ai-one { padding:16px 12px; font-size:18px; }
+.ai-one:disabled, .ai-go:disabled { opacity:.55; }
+.ai-or { display:flex; align-items:center; gap:10px; margin-top:4px; color:var(--text-2); font-size:13px; font-weight:700; }
+.ai-or::before, .ai-or::after { content:""; flex:1; border-top:2px dashed var(--line, currentColor); opacity:.4; }
 .ai-status { margin:0; font-weight:800; min-height:1.4em; }
 /* AI 模式：一顆大麥克風＋筆記預覽 */
 .big-mic { justify-self:center; width:96px; height:96px; border:3px solid var(--ink); border-radius:50%; background:var(--yellow); font-size:42px; box-shadow:var(--shadow); }

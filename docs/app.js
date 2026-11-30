@@ -453,22 +453,44 @@ function keepTranscript(id, lines) {
     all.slice(8).forEach(([k]) => localStorage.removeItem(k)); // 太舊的刪掉，不佔手機空間
   } catch {}
 }
-$('trBtn').onclick = async () => {
-  if (!noteItem || !ytId) return;
-  if (trLines && !confirm('重新產生會再用一次 AI 額度，確定嗎？')) return;
-  const it = noteItem, vid = ytId;
+// 產生逐字稿；成功回 true（一鍵整理也會用到）
+async function genTranscript(it) {
+  const vid = ytId;
   $('trBtn').disabled = true;
   $('trStatus').textContent = '📜 AI 正在聽影片…（長影片最多約 2 分鐘，可以先邊看邊寫）';
   renderTranscript(); $('trBox').open = true;
   try {
     const { lines } = await api('/api/organize/transcript', { id: it.id });
-    if (noteItem !== it) return;
+    if (noteItem !== it) return false;
     trLines = lines; keepTranscript(vid, lines);
     $('trStatus').textContent = '';
     $('trBtn').textContent = '🔄 重新產生逐字稿';
-    msg('📜 逐字稿好了！點時間可以跳到那裡播放，AI 撰寫也會參考它');
-  } catch (e) { if (noteItem === it) $('trStatus').textContent = '🤖 ' + e.message; }
+    return true;
+  } catch (e) { if (noteItem === it) $('trStatus').textContent = '🤖 ' + e.message; return false; }
   finally { if (noteItem === it) { $('trBtn').disabled = false; renderTranscript(); } }
+}
+$('trBtn').onclick = async () => {
+  if (!noteItem || !ytId) return;
+  if (trLines && !confirm('重新產生會再用一次 AI 額度，確定嗎？')) return;
+  if (await genTranscript(noteItem)) msg('📜 逐字稿好了！點時間可以跳到那裡播放，AI 撰寫也會參考它');
+};
+// ⚡ 一鍵整理影片重點：YouTube 沒有逐字稿就先自動產生，再照範本架構整理重點
+$('aiOne').onclick = async () => {
+  if (!noteItem) return;
+  const it = noteItem;
+  // 已經有重點／問題時，AI 會再加一份在後面，先問一下避免重複
+  if (Object.values(noteItems).some((v) => Array.isArray(v) && v.length) && !confirm('筆記裡已經有內容了，AI 會再整理一份加在後面，確定嗎？')) return;
+  $('aiOne').disabled = true; $('aiGo').disabled = true;
+  try {
+    if (ytId && !trLines?.length) {
+      $('aiStatus').textContent = '📜 第 1 步：先把影片聽寫成逐字稿…（長影片約 1～2 分鐘）';
+      const ok = await genTranscript(it);
+      if (noteItem !== it) return;
+      // 逐字稿失敗也沒關係，改成直接看影片整理
+      $('aiStatus').textContent = ok ? '✨ 第 2 步：照範本架構整理重點…' : '📜 逐字稿沒成功，改成直接看影片整理…';
+    }
+    await runAi(null);
+  } finally { $('aiOne').disabled = false; $('aiGo').disabled = false; }
 };
 
 // 沒點選格子時，放到最後一個小重點（或最後一個問題）
