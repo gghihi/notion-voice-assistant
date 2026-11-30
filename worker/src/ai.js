@@ -136,7 +136,9 @@ export async function aiWriteNote(env, { title, video, caption, sections, hint, 
     ? `"${s.id}": 段落「${s.text}」→ 完整文章，用重點陣列呈現 [{"title": 重點標題（H2，一看就知道這段在講什麼）, "summary": 這個重點的收束（一兩句）, "subs": [{"title": 小重點標題（H3）, "text": 這一小段的完整說明（通順的段落，可多行；教學內容照操作順序寫清楚步驟）}]}]。重點數量依內容決定（通常 3～8 個），每個重點 1～5 個小重點；第一個重點負責開頭切入（這支影片在討論什麼），重點之間要有合理的順序與銜接`
     : s.preset === 'qa'
       ? `"${s.id}": 段落「${s.text}」→ 重點問答陣列 [{"q": 問題, "a": 答案}]。${hasPoint ? '針對上面文章的每一個重點' : '找出內容的所有重點，針對每一個重點'}各出至少 3 題，問題的性質或內容不可重複，問題要言簡意賅；不用標示屬於哪個重點，依重點順序排列；答案只能根據原始筆記，不可擴充、改編或加入外部資訊，筆記中沒有足夠資訊回答就寫「此處需要補充資料」`
-      : `"${s.id}": 段落「${s.text}」→ {"text": 這一段要寫的內容（通順的段落，可多行）}`).join('\n');
+      : s.preset === 'summary'
+        ? `"${s.id}": 「📌 總結」框 → {"text": 全文總結：用 2～4 句收束整份筆記的核心觀點與最重要的收穫，只根據原始筆記，不要重複列出每個重點}`
+        : `"${s.id}": 段落「${s.text}」→ {"text": 這一段要寫的內容（通順的段落，可多行）}`).join('\n');
   const prompt = `你是一位專業的文章編輯、內容企劃與文字整理顧問，用繁體中文（台灣用語）幫使用者把影片整理成筆記。
 下面的「原始筆記」包含：影片內容${tr ? '（逐字稿）' : caption ? '（貼文內文）' : ''}，以及使用者自己寫的想法。
 
@@ -211,8 +213,8 @@ export function cleanNoteDraft(raw, sections) {
     } else if (s.preset === 'qa' && Array.isArray(v)) {
       // 每個重點至少 3 題 → 最多留 30 題（和存進 Notion 的上限一樣）
       out[s.id] = v.slice(0, 30).map((q) => ({ kind: 'qa', q: str(q?.q, 300), a: str(q?.a, 1500), links: [] })).filter((q) => q.q || q.a);
-    } else if (!s.preset && v && typeof v.text === 'string') {
-      out[s.id] = { text: str(v.text, 3000) };
+    } else if ((!s.preset || s.preset === 'summary') && v && typeof v.text === 'string') {
+      out[s.id] = { text: str(v.text, s.preset === 'summary' ? 1500 : 3000) };
     }
   }
   return out;

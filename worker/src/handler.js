@@ -5,7 +5,7 @@ import { DBS, describe, toNotionProps, fromNotionProps } from './fields.js';
 import { STATUS_TO_NOTION } from './organize.js';
 import { lookupBook, lookupBookUrl, buildBookPage, fetchCover } from './book.js';
 import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
-import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange } from './notes.js';
+import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { parseWhen, twIso } from './when.js';
 import { aiTask, aiSuggest, aiNotice, aiWriteNote, cleanNoteDraft, aiPickTemplate, aiTranscript } from './ai.js';
@@ -135,6 +135,12 @@ export default {
           try { existing = await readSection(env, blocks, sec); } catch (e) { console.log('read', e.message); }
           sections.push({ ...sec, preset: presetOf(sec), existing });
         }
+        // 範本裡的「📌 總結：」框：當成一格文字段落，放在它所屬的段落後面
+        for (const box of summaryBoxes(blocks)) {
+          const at = sections.findIndex((s2) => s2.id === box.ownerId);
+          const owner = at >= 0 ? sections[at].text.replace(/[:：\s]+$/, '') : '';
+          sections.splice(at >= 0 ? at + 1 : sections.length, 0, { id: box.id, text: owner ? `📌 ${owner}的總結` : '📌 總結', summaryBox: true, preset: null, existing: { text: box.text, paraIds: [box.id] } });
+        }
         return json({ sections, video: video && detect(video) }, 200, h);
       }
       if (url.pathname === '/api/organize/ai' && req.method === 'POST') {
@@ -149,6 +155,11 @@ export default {
         const notes = body?.notes && typeof body.notes === 'object' ? body.notes : {};
         const only = Array.isArray(body?.only) && body.only.length ? body.only : null;
         let sections = outlineOf(blocks).map((s2) => ({ ...s2, preset: presetOf(s2) })).filter((s2) => !(/影片/.test(s2.text) && video));
+        // 「📌 總結：」框也請 AI 寫（全文總結）
+        for (const box of summaryBoxes(blocks)) {
+          const at = sections.findIndex((s2) => s2.id === box.ownerId);
+          sections.splice(at >= 0 ? at + 1 : sections.length, 0, { id: box.id, text: '總結', preset: 'summary' });
+        }
         if (!sections.length) sections.push({ id: '_free', text: '筆記', preset: null });
         sections = sections.map((s2) => ({ ...s2, notes: typeof notes[s2.id] === 'string' ? notes[s2.id].trim() : '' }));
         if (only) sections = sections.filter((s2) => only.includes(s2.id)); // 只整理指定的段落
@@ -223,7 +234,12 @@ export default {
           // 一般段落：整段改寫
           for (const [sid, v] of plainEdits) {
             const sec = outline.find((o) => o.id === sid);
-            if (!sec) continue;
+            if (!sec) {
+              // 「📌 總結：」框：只改這一頁裡的總結框，保留「總結：」字樣
+              const box = summaryBoxes(blocks).find((b) => b.id === sid);
+              if (box) { await saveSummaryBox(env, box, v.text); blocks = await listChildren(env, pid); }
+              continue;
+            }
             await savePlain(env, pid, blocks, sec, v.text.slice(0, MAX_TEXT), Array.isArray(v.oldIds) ? v.oldIds : []);
             blocks = await listChildren(env, pid);
           }

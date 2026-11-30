@@ -160,6 +160,11 @@ export async function listChildren(env, blockId) {
   return r.results || [];
 }
 
+// 改一個區塊的內容（例如總結框的文字）
+export async function updateBlock(env, blockId, body) {
+  await call(env, '/blocks/' + blockId, 'PATCH', body);
+}
+
 // 在某個區塊「後面」插入內容
 export async function insertAfter(env, pageId, afterId, children) {
   await call(env, '/blocks/' + pageId + '/children', 'PATCH', { children, after: afterId });

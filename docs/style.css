@@ -395,6 +395,7 @@ body[data-tab="org"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 .summary-box { background:#fbf0e2 !important; min-height:52px !important; }
 :root[data-theme="dark"] .summary-box { background:#3a2c1c !important; }
 .note-preview .pv-callout { background:#fbf0e2; border-radius:6px; padding:6px 10px; }
+.note-preview .pv-summary { background:#fbe4e4; margin:10px 0 4px; padding:10px 12px; font-weight:600; }
 .kind-seg { display:flex; margin:0 0 12px; border:2.5px solid var(--ink); border-radius:999px; overflow:hidden; box-shadow:var(--shadow-sm); }
 #app .kind-seg button { flex:1; border:0; border-radius:0; box-shadow:none; padding:8px 6px; background:var(--paper); color:var(--text); font-weight:900; font-size:15px; }
 #app .kind-seg button + button { border-left:2.5px solid var(--ink); }

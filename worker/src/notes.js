@@ -1,5 +1,37 @@
 // 讀出／更新「已經存進 Notion 的筆記」，讓 APP 可以修改
-import { listChildren, itemBlocks, paragraphs, insertAfter, sectionAnchor, sectionEnd, deleteBlock, appendBlocks } from './notion.js';
+import { listChildren, itemBlocks, paragraphs, insertAfter, sectionAnchor, sectionEnd, deleteBlock, appendBlocks, updateBlock } from './notion.js';
+
+// ===== 範本裡的「📌 總結：」框（例如重點回顧底下那個） =====
+const SUMMARY_RE = /^\s*總結\s*[:：]?\s*/;
+/** 找出頁面第一層「總結：」開頭的框，回傳 [{ id, ownerId（上方最近的標題）, text（「總結：」後面的內容）, block }] */
+export function summaryBoxes(blocks) {
+  const out = []; let owner = null;
+  for (const b of blocks) {
+    if (/^heading_[123]$/.test(b.type)) owner = b.id;
+    else if (b.type === 'callout' && !b.has_children && owner && SUMMARY_RE.test(plain(b.callout.rich_text))) {
+      out.push({ id: b.id, ownerId: owner, text: plain(b.callout.rich_text).replace(SUMMARY_RE, '').trim(), block: b });
+    }
+  }
+  return out;
+}
+/** 改寫總結框：保留原本「總結：」的字和格式，後面換成新的內容 */
+export function summaryRichText(oldRt, text) {
+  const prefixLen = (plain(oldRt).match(SUMMARY_RE) || [''])[0].length;
+  const keep = []; let n = 0;
+  for (const t of oldRt || []) {
+    const s = t.plain_text || t.text?.content || '';
+    if (n >= prefixLen) break;
+    const part = s.slice(0, prefixLen - n); n += part.length;
+    if (part) keep.push({ type: 'text', text: { content: part }, annotations: t.annotations });
+  }
+  if (!keep.length) keep.push({ type: 'text', text: { content: '總結：' } });
+  const body = String(text || '').trim().slice(0, 1900);
+  if (body) keep.push({ type: 'text', text: { content: (/\s$/.test(plain(keep)) ? '' : ' ') + body } });
+  return keep;
+}
+export async function saveSummaryBox(env, box, text) {
+  await updateBlock(env, box.id, { callout: { rich_text: summaryRichText(box.block.callout.rich_text, text) } });
+}
 
 const plain = (rt) => (rt || []).map((t) => t.plain_text || t.text?.content || '').join('');
 // 段落名稱 → 範本按鈕種類（大綱→重點；回顧／問題→一般問題）

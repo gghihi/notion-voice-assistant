@@ -681,6 +681,7 @@ function renderPreview() {
     const text = sec[s2.id];
     if (!(items && items.length) && !(text && text.trim())) continue;
     any = true;
+    if (s2.summaryBox) { box.append(add('p', '📌 總結：' + text.trim(), 'pv-callout pv-summary')); continue; } // 範本的總結框
     box.append(add('h4', s2.text, 'pv-h1'));
     for (const it of items || []) {
       if (it.kind === 'qa') {
@@ -731,6 +732,7 @@ async function runAi(only) {
       if (Array.isArray(v)) { (noteItems[sid] ||= []).push(...v); count += v.length; }
       else if (v && v.text) {
         if (sid === '_free') other = (other ? other + '\n\n' : '') + v.text;
+        else if (noteSections.find((s2) => s2.id === sid)?.summaryBox) sec[sid] = v.text; // 總結框只有一個：直接換成新的總結
         else sec[sid] = (sec[sid] ? sec[sid] + '\n\n' : '') + v.text;
         count++;
       }

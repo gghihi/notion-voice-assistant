@@ -69,3 +69,22 @@ test('修改含圖片的項目：原本的圖片重新上傳；別處的圖片�
   await resolveExistingImages({}, list, new Set(['P1']), { getBlock: async (e, id) => blocks[id], uploadImage: async () => 'u-1' });
   assert.deepEqual(list[0].subs[0].images, [{ uploadId: 'u-1', caption: '說明' }, { uploadId: 'new' }]);
 });
+
+import { summaryBoxes, summaryRichText } from '../src/notes.js';
+test('總結框：找出「總結：」開頭的框和它所屬的段落，改寫時保留「總結：」的格式', () => {
+  const rt = [{ plain_text: '總結', annotations: { bold: false } }, { plain_text: ':', annotations: { bold: true } }];
+  const blocks = [
+    { id: 'h1', type: 'heading_1', heading_1: { rich_text: [{ plain_text: '課程大綱：' }] } },
+    { id: 'c0', type: 'callout', has_children: false, callout: { rich_text: [{ plain_text: '提醒：不是總結' }] } },
+    { id: 'h2', type: 'heading_2', heading_2: { rich_text: [{ plain_text: '重點回顧' }] } },
+    { id: 'btn', type: 'unsupported' },
+    { id: 'c1', type: 'callout', has_children: false, callout: { rich_text: [...rt, { plain_text: ' 舊的內容' }] } },
+  ];
+  const boxes = summaryBoxes(blocks);
+  assert.equal(boxes.length, 1);
+  assert.equal(boxes[0].id, 'c1'); assert.equal(boxes[0].ownerId, 'h2'); assert.equal(boxes[0].text, '舊的內容');
+  const out = summaryRichText(rt, '新的總結');
+  assert.deepEqual(out.map((t) => t.text.content), ['總結', ':', ' 新的總結']);
+  assert.equal(out[1].annotations.bold, true);
+  assert.deepEqual(summaryRichText(rt, '').map((t) => t.text.content), ['總結', ':']); // 清空就只留「總結:」
+});

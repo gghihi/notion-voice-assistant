@@ -98,3 +98,12 @@ test('AI 撰寫：照整理方法寫（問答每個重點至少 3 題、答案�
   const d = cleanNoteDraft(raw, secs);
   assert.equal(d.B.length, 30); assert.equal(d.A[0].subs[0].text.length, 2500);
 });
+
+test('AI 撰寫：總結框也會寫（全文總結），草稿留文字', async () => {
+  let sent;
+  const env = { GEMINI_MODEL: 'm', GEMINI_PROXY: { fetch: async (u, init) => { sent = JSON.parse(init.body); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"S":{"text":"整份筆記的核心是…"}}' }] } }] })); } } };
+  const secs = [{ id: 'S', text: '總結', preset: 'summary' }];
+  const raw = await aiWriteNote(env, { title: 'T', sections: secs, transcript: '[00:01] hi' });
+  assert.match(sent.contents[0].parts[0].text, /全文總結/);
+  assert.deepEqual(cleanNoteDraft(raw, secs), { S: { text: '整份筆記的核心是…' } });
+});
