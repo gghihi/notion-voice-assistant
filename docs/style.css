@@ -88,6 +88,7 @@ label.tpl.step { margin:0 0 14px; padding:10px 12px; background:var(--accent-sof
 .callout { display:flex; gap:10px; align-items:flex-start; background:var(--yellow-soft); border:2px solid var(--ink); border-radius:14px; padding:12px 14px; margin-bottom:12px; box-shadow:var(--shadow-sm); }
 .callout > span { font-size:20px; }
 #login input { margin-bottom:12px; }
+#login .pw-hint { margin:-4px 0 12px; }
 
 /* ===== 標籤：彩色小貼紙 ===== */
 .chips { display:flex; flex-wrap:wrap; gap:6px; }
