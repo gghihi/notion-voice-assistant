@@ -26,3 +26,11 @@ test('推播資料檢查', async () => {
   assert.equal(await saveSubscription(env, { endpoint: 'http://x', keys: { p256dh: 'a', auth: 'b' } }), false);
   assert.equal(await saveSubscription(env, { endpoint: 'https://fcm.googleapis.com/x', keys: { p256dh: 'a', auth: 'b' } }), true);
 });
+
+import { pushTo } from '../src/reminders.js';
+test('只推給指定的裝置：沒登記過的地址不推', async () => {
+  const env = { DB: fakeD1() };
+  assert.equal(await pushTo(env, 'https://fcm.googleapis.com/not-registered', { title: 'x' }), 'none');
+  assert.equal(await pushTo(env, '', { title: 'x' }), 'none');
+  assert.equal(await pushTo(env, null, { title: 'x' }), 'none');
+});

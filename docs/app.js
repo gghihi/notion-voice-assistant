@@ -84,8 +84,19 @@ function askOpen(url, where) {
   setTimeout(() => {
     $('askText').textContent = `已經放進「${where}」了，要打開 Notion 看看嗎？`;
     $('askYes').href = url;
+    $('askOrg').hidden = where !== '知識庫'; // 知識庫的東西可以直接去整理庫寫筆記
+    $('askOrg').onclick = () => goOrganize(url);
     $('ask').hidden = false; $('askBg').hidden = false;
   }, 900);
+}
+// 存好後直接到整理庫，打開這一筆的「寫筆記」
+async function goOrganize(url) {
+  closeAsk(); Sound.play('tap');
+  document.querySelector('.tab[data-tab="org"]')?.click(); // 切到整理庫（會重新讀一次）
+  await orgLoading;
+  const pid = (u) => (String(u || '').match(/([0-9a-f]{32})/i) || [])[1]?.toLowerCase();
+  const it = orgItems.find((x) => pid(x.url) && pid(x.url) === pid(url));
+  if (it) openNote(it); else msg('🗂️ 整理庫還在更新，等一下再按這一筆的「📝 寫筆記」');
 }
 function closeAsk() { $('ask').hidden = true; $('askBg').hidden = true; }
 $('askNo').onclick = closeAsk;
@@ -96,6 +107,7 @@ $('askYes').onclick = () => { Sound.play('tap'); setTimeout(closeAsk, 300); };
 const ORG_GROUPS = [['todo', '🔴 還沒整理'], ['doing', '🟡 整理中'], ['done', '🟢 已完成']];
 const ORG_LABEL = { todo: '還沒整理', doing: '整理中', done: '完成' };
 let orgItems = [];
+let orgLoading = Promise.resolve(); // 目前這一次讀取整理庫（「去整理庫」會等它讀完）
 function isToday(ts) { const a = new Date(ts), b = new Date(); return a.toDateString() === b.toDateString(); }
 function paintOrganize() {
   const count = (st) => orgItems.filter((i) => i.status === st).length;
@@ -454,26 +466,78 @@ function keepTranscript(id, lines) {
     all.slice(8).forEach(([k]) => localStorage.removeItem(k)); // 太舊的刪掉，不佔手機空間
   } catch {}
 }
-// 產生逐字稿；成功回 true（一鍵整理也會用到）
-async function genTranscript(it) {
-  const vid = ytId;
-  $('trBtn').disabled = true;
-  $('trStatus').textContent = '📜 AI 正在聽影片…（長影片最多約 2 分鐘，可以先邊看邊寫）';
-  renderTranscript(); $('trBox').open = true;
+// ===== AI 工作中：畫面最上方的大橫幅＋做完的提醒 =====
+// APP 在畫面上：音效＋震動＋彩帶；APP 在背景：後端推播通知到這支手機（service worker 會判斷要不要跳）
+let busyDepth = 0, busyT0 = 0, busyTick = null, busyPending = null;
+function busyStart(title, step) {
+  if (busyDepth++ > 0) return; // 已經在跑（一鍵整理的中間步驟）：標題和步驟由外層決定
+  busyT0 = Date.now(); $('aiBusyTitle').textContent = title || 'AI 工作中';
+  $('aiBusy').hidden = false; paintBusyTime(); busyTick = setInterval(paintBusyTime, 1000);
+  busyStep(step || '');
+}
+function busyStep(t) { $('aiBusyStep').textContent = t; }
+function paintBusyTime() {
+  const s = Math.floor((Date.now() - busyT0) / 1000);
+  $('aiBusyTime').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+// ok＝成功；text＝完成時要說的話（失敗時不另外跳，錯誤原因已經寫在筆記本裡）
+function busyEnd(ok, text) {
+  if (busyDepth > 0) busyDepth--;
+  if (busyDepth > 0) return; // 一鍵整理的中間步驟：等最後一步再提醒
+  clearInterval(busyTick); $('aiBusy').hidden = true;
+  if (!ok) { Sound.play('error'); return; }
+  if (document.visibilityState === 'visible') aiDoneCheer(text);
+  else { busyPending = text; localNotify(text); } // 回到 APP 時再放彩帶
+}
+function aiDoneCheer(text) {
+  Sound.play('success'); try { navigator.vibrate?.([120, 60, 120]); } catch {}
+  celebrate(18); msg(text);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && busyPending) { const t = busyPending; busyPending = null; aiDoneCheer(t); }
+});
+// 這支手機的推播地址（有開通知才有）：送給後端，AI 做完只推給這支手機
+async function pushEndpoint() {
   try {
-    const { lines } = await api('/api/organize/transcript', { id: it.id });
+    if (!('Notification' in window) || Notification.permission !== 'granted') return undefined;
+    const reg = await navigator.serviceWorker?.getRegistration();
+    return (await reg?.pushManager.getSubscription())?.endpoint || undefined;
+  } catch { return undefined; }
+}
+// 沒有推播地址時的備案：APP 自己跳通知（APP 還在背景跑才有用）
+async function localNotify(text) {
+  try {
+    if (await pushEndpoint()) return; // 後端會推播，不用重複
+    if (Notification.permission === 'granted') (await navigator.serviceWorker?.getRegistration())?.showNotification('✨ AI 做好了', { body: text, tag: 'ai-done' });
+  } catch {}
+}
+
+// 產生逐字稿；成功回 true（一鍵整理也會用到；notify＝做完要不要推播）
+async function genTranscript(it, notify = false) {
+  const vid = ytId;
+  let ok = false;
+  $('trBtn').disabled = true;
+  $('trStatus').textContent = '📜 AI 正在聽影片…（長影片約 2～4 分鐘，可以先邊看邊寫）';
+  renderTranscript(); $('trBox').open = true;
+  busyStart('📜 AI 正在聽寫逐字稿', '把影片說的話一句一句寫下來（長影片約 2～4 分鐘）');
+  try {
+    const { lines } = await api('/api/organize/transcript', { id: it.id, notify: notify ? await pushEndpoint() : undefined });
     if (noteItem !== it) return false;
     trLines = lines; keepTranscript(vid, lines);
     $('trStatus').textContent = '';
     $('trBtn').textContent = '🔄 重新產生逐字稿';
+    ok = true;
     return true;
   } catch (e) { if (noteGone(e)) return false; if (noteItem === it) $('trStatus').textContent = '🤖 ' + e.message; return false; }
-  finally { if (noteItem === it) { $('trBtn').disabled = false; renderTranscript(); } }
+  finally {
+    if (noteItem === it) { $('trBtn').disabled = false; renderTranscript(); }
+    busyEnd(ok, '📜 逐字稿好了！點時間可以跳到那裡播放，AI 撰寫也會參考它');
+  }
 }
 $('trBtn').onclick = async () => {
   if (!noteItem || !ytId) return;
   if (trLines && !confirm('重新產生會再用一次 AI 額度，確定嗎？')) return;
-  if (await genTranscript(noteItem)) msg('📜 逐字稿好了！點時間可以跳到那裡播放，AI 撰寫也會參考它');
+  await genTranscript(noteItem, true);
 };
 // ⚡ 一鍵整理影片重點：YouTube 沒有逐字稿就先自動產生，再照範本架構整理重點
 $('aiOne').onclick = async () => {
@@ -482,16 +546,24 @@ $('aiOne').onclick = async () => {
   // 已經有重點／問題時，AI 會再加一份在後面，先問一下避免重複
   if (Object.values(noteItems).some((v) => Array.isArray(v) && v.length) && !confirm('筆記裡已經有內容了，AI 會再整理一份加在後面，確定嗎？')) return;
   $('aiOne').disabled = true; $('aiGo').disabled = true;
+  let done = false;
+  const needTr = ytId && !trLines?.length;
+  busyStart('⚡ AI 一鍵整理中');
   try {
-    if (ytId && !trLines?.length) {
-      $('aiStatus').textContent = '📜 第 1 步：先把影片聽寫成逐字稿…（長影片約 1～2 分鐘）';
+    if (needTr) {
+      $('aiStatus').textContent = '📜 第 1 步：先把影片聽寫成逐字稿…（長影片約 2～4 分鐘）';
+      busyStep('第 1 步／共 2 步：聽寫逐字稿（長影片約 2～4 分鐘）');
       const ok = await genTranscript(it);
       if (noteItem !== it) return;
       // 逐字稿失敗也沒關係，改成直接看影片整理
       $('aiStatus').textContent = ok ? '✨ 第 2 步：照範本架構整理重點…' : '📜 逐字稿沒成功，改成直接看影片整理…';
-    }
-    await runAi(null);
-  } finally { $('aiOne').disabled = false; $('aiGo').disabled = false; }
+      busyStep(ok ? '第 2 步／共 2 步：照範本架構整理重點' : '逐字稿沒成功，改成直接看影片整理');
+    } else busyStep('照範本架構整理重點（約 30 秒～1 分鐘）');
+    done = await runAi(null);
+  } finally {
+    $('aiOne').disabled = false; $('aiGo').disabled = false;
+    busyEnd(done, '✨ AI 整理好了！往下看看筆記的樣子，沒問題就按「存起來」');
+  }
 };
 
 // 沒點選格子時，放到最後一個小重點（或最後一個問題）
@@ -713,16 +785,20 @@ function renderPreview() {
   if (!any) box.append(add('p', '還沒有內容，按「開始撰寫」讓 AI 幫你寫一份 ✨', 'hint'));
 }
 $('aiGo').onclick = () => runAi(null);
+// AI 撰寫；成功回 true（一鍵整理會接著提醒）
 async function runAi(only) {
-  if (!noteItem) return;
+  if (!noteItem) return false;
   const it = noteItem;
+  let ok = false;
   $('aiGo').disabled = true;
   const transcript = trLines?.length ? transcriptText() : undefined; // 有逐字稿就交給 AI，不用再看一次影片
   const dots = [transcript ? '讀逐字稿中' : '看影片中', '整理重點中', '照範本排版中', '快好了'];
+  const own = busyDepth === 0; // 自己開的橫幅才更新步驟文字（一鍵整理會自己寫第幾步）
+  busyStart('✨ AI 正在整理筆記', '✨ ' + dots[0] + '…');
   let k = 0; $('aiStatus').textContent = '✨ ' + dots[0] + '…' + (transcript ? '' : '（長影片最多約 1～2 分鐘）');
-  const timer = setInterval(() => { k = Math.min(k + 1, dots.length - 1); $('aiStatus').textContent = '✨ ' + dots[k] + '…'; }, 9000);
+  const timer = setInterval(() => { k = Math.min(k + 1, dots.length - 1); $('aiStatus').textContent = '✨ ' + dots[k] + '…'; if (own) busyStep('✨ ' + dots[k] + '…'); }, 9000);
   try {
-    const { draft } = await api('/api/organize/ai', { id: it.id, hint: $('aiHint').value.trim(), notes: sectionNotes, only, transcript });
+    const { draft } = await api('/api/organize/ai', { id: it.id, hint: $('aiHint').value.trim(), notes: sectionNotes, only, transcript, notify: await pushEndpoint() });
     if (noteItem !== it) return;
     // 把 AI 草稿加進筆記本（加在原本內容後面，不蓋掉你寫的），再切回手動模式
     const sec = {};
@@ -744,9 +820,13 @@ async function runAi(only) {
     $('aiStatus').textContent = '';
     await openNote(it); // 用剛剛的草稿重新排版
     setMode(true); // 留在 AI 模式，下面直接看到寫好的樣子
-    msg('✨ AI 寫好了！下面是筆記的樣子，要改就切到「手動撰寫」，沒問題就按「存起來」');
+    ok = true;
   } catch (e) { if (!noteGone(e)) $('aiStatus').textContent = '🤖 ' + e.message; }
-  finally { clearInterval(timer); $('aiGo').disabled = false; }
+  finally {
+    clearInterval(timer); $('aiGo').disabled = false;
+    busyEnd(ok, '✨ AI 寫好了！下面是筆記的樣子，要改就切到「手動撰寫」，沒問題就按「存起來」');
+  }
+  return ok;
 }
 
 // ===== 全螢幕截圖模式：影片放滿整個螢幕（直的、橫的都可以），讓你用手機自己截圖 =====
@@ -872,11 +952,14 @@ function noteGone(e) {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !$('tab-org').hidden && $('noteSheet').hidden) loadOrganize();
 });
-async function loadOrganize() {
-  if (!getToken()) return;
+function loadOrganize() {
+  if (!getToken()) return orgLoading;
   $('orgList').innerHTML = '<p class="empty-org">讀取中…</p>';
-  try { orgItems = (await api('/api/organize')).items; paintOrganize(); }
-  catch (e) { $('orgList').innerHTML = ''; msg(e.message); }
+  orgLoading = (async () => {
+    try { orgItems = (await api('/api/organize')).items; paintOrganize(); }
+    catch (e) { $('orgList').innerHTML = ''; msg(e.message); }
+  })();
+  return orgLoading;
 }
 
 // ===== 專案庫／任務庫的「範本內容」：依範本裡的格子（段落、待辦清單、程式碼、書籤、圖片、影片）產生填寫欄位 =====

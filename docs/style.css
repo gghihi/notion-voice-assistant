@@ -403,3 +403,27 @@ body[data-tab="org"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 .ai-tag { justify-self:start; }
 /* 書的封面是直的：整本顯示，不裁成 16:9 */
 body[data-tab="video"] #videoThumb.book { aspect-ratio:auto; max-height:320px; object-fit:contain; background:var(--soft); }
+
+/* ===== AI 工作中：畫面最上方的大橫幅 ===== */
+.ai-busy { position:fixed; z-index:90; top:calc(10px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%); width:min(calc(100% - 20px), 520px);
+  display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:12px; padding:12px 14px 18px; overflow:hidden;
+  border:3px solid var(--ink); border-radius:18px; background:var(--yellow); color:#111; box-shadow:4px 4px 0 var(--ink); animation:busyIn .3s cubic-bezier(.2,.9,.3,1.4), busyGlow 1.6s ease-in-out infinite; }
+.ai-busy[hidden] { display:none; }
+.ai-busy-icon { font-size:34px; line-height:1; animation:busyBob 1s ease-in-out infinite; }
+.ai-busy-text { display:grid; gap:2px; min-width:0; }
+.ai-busy-text b { font-size:17px; font-weight:900; }
+.ai-busy-text span { font-size:14px; font-weight:700; }
+.ai-busy-text small { font-size:12px; font-weight:600; opacity:.75; }
+.ai-busy-time { font-size:18px; font-weight:900; font-variant-numeric:tabular-nums; padding:4px 8px; border:2px solid #111; border-radius:10px; background:#fff; }
+.ai-busy-bar { position:absolute; left:0; right:0; bottom:0; height:7px; border-top:2px solid #111;
+  background:repeating-linear-gradient(-45deg, #111 0 10px, #fff 10px 20px); background-size:28px 28px; animation:busyStripe .7s linear infinite; }
+@keyframes busyIn { from { transform:translate(-50%, -140%); } to { transform:translate(-50%, 0); } }
+@keyframes busyBob { 0%,100% { transform:translateY(0) rotate(-6deg); } 50% { transform:translateY(-4px) rotate(6deg); } }
+@keyframes busyStripe { to { background-position:28px 0; } }
+@keyframes busyGlow { 0%,100% { box-shadow:4px 4px 0 var(--ink); } 50% { box-shadow:4px 4px 0 var(--ink), 0 0 0 6px rgba(255,194,26,.45); } }
+@media (prefers-reduced-motion: reduce) { .ai-busy, .ai-busy-icon, .ai-busy-bar { animation:none; } }
+/* 完成提示和彩帶要蓋在筆記本上面 */
+#msg { z-index:30; }
+#burst { z-index:30; }
+/* 存好囉視窗：去整理庫 */
+.ask-org { display:block; width:100%; margin-top:12px; }

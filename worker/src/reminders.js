@@ -26,6 +26,16 @@ export async function pushAll(env, message) {
   return { devices: results.length, ok };
 }
 
+// 只推給某一台裝置（例如「正在跑 AI 的那支手機」）；必須是已經登記過的推播地址
+export async function pushTo(env, endpoint, message) {
+  if (typeof endpoint !== 'string' || !endpoint) return 'none';
+  const { results } = await env.DB.prepare('SELECT endpoint, p256dh, auth FROM push_subs WHERE endpoint = ?').bind(endpoint).all();
+  if (!results.length) return 'none';
+  const r = await sendPush(results[0], message, env);
+  if (r === 'gone') await env.DB.prepare('DELETE FROM push_subs WHERE endpoint = ?').bind(endpoint).run();
+  return r;
+}
+
 function hhmm(ts) {
   const t = new Date(ts + 8 * 3600000);
   return String(t.getUTCHours()).padStart(2, '0') + ':' + String(t.getUTCMinutes()).padStart(2, '0');

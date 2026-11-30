@@ -219,7 +219,19 @@
       <button class="pill danger" id="askNo" type="button">先不用</button>
       <a class="pill" id="askYes" href="#" target="_blank" rel="noopener">打開 Notion</a>
     </div>
+    <button class="pill ask-org" id="askOrg" type="button" hidden>🗂️ 去整理庫寫筆記</button>
   </section>
+  <!-- AI 工作中：畫面最上方的大橫幅（逐字稿、AI 撰寫都會顯示） -->
+  <div class="ai-busy" id="aiBusy" hidden role="status" aria-live="polite">
+    <div class="ai-busy-icon" aria-hidden="true">🤖</div>
+    <div class="ai-busy-text">
+      <b id="aiBusyTitle">AI 工作中</b>
+      <span id="aiBusyStep"></span>
+      <small>可以先切到別的 APP，好了會通知你 🔔</small>
+    </div>
+    <span class="ai-busy-time" id="aiBusyTime">00:00</span>
+    <div class="ai-busy-bar" aria-hidden="true"></div>
+  </div>
   <div id="msg" role="status" aria-live="polite"></div>
   <div id="burst" aria-hidden="true"></div>
 </main>

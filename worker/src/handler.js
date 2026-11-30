@@ -14,6 +14,12 @@ import { aiTask, aiSuggest, aiNotice, aiWriteNote, cleanNoteDraft, aiPickTemplat
 const store = (env) => env.STORE.get(env.STORE.idFromName('main'));
 
 const MAX_TEXT = 5000;
+// AI 做完：推播給「正在跑 AI 的那支手機」（APP 在背景時才會跳通知，在前景時由 service worker 略過）
+function notifyDone(env, ctx, endpoint, message) {
+  if (typeof endpoint !== 'string' || !endpoint) return;
+  const p = store(env).pushTo(endpoint.slice(0, 1000), { url: '', tag: 'ai-done', ...message }).catch((e) => console.log('notify', e.message));
+  if (ctx?.waitUntil) ctx.waitUntil(p);
+}
 // 整理庫裡找不到這一筆（在 Notion 刪掉了，或存進來超過 7 天）
 const GONE_MSG = '這筆已經不在整理庫了（可能在 Notion 刪掉了，或存進來超過 7 天），請回整理庫重新打開';
 
@@ -54,7 +60,7 @@ async function readJson(req) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const origin = req.headers.get('Origin');
     const h = cors(env, origin);
@@ -172,6 +178,7 @@ export default {
         if (video && video.platform !== 'YouTube') { try { caption = (await fetchInfo(video)).caption; } catch {} }
         try {
           const raw = await aiWriteNote(env, { title: item.title, video, caption, sections, hint: body.hint, transcript: video?.platform === 'YouTube' ? body.transcript : null });
+          notifyDone(env, ctx, body.notify, { title: '✨ AI 整理好了', body: `「${String(item.title).slice(0, 30)}」的筆記草稿寫好了，回來看看、存起來吧` });
           return json({ draft: cleanNoteDraft(raw, sections) }, 200, h);
         } catch (e) {
           if (e.kind) return json({ error: aiNotice(e) || 'AI 小幫手已關閉' }, 503, h);
@@ -191,6 +198,7 @@ export default {
         try {
           const lines = await aiTranscript(env, video);
           if (!lines.length) return json({ error: 'AI 沒聽出內容，可以等一下再試' }, 503, h);
+          notifyDone(env, ctx, body.notify, { title: '📜 逐字稿好了', body: `「${String(item.title).slice(0, 30)}」的逐字稿聽寫完成，回來看看吧` });
           return json({ lines }, 200, h);
         } catch (e) {
           if (e.kind) return json({ error: e.detail === 'timeout' ? '影片太長，AI 來不及聽完，可以等一下再試' : (aiNotice(e) || 'AI 小幫手已關閉') }, 503, h);

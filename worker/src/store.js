@@ -4,7 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { readFileSync } from './schema.js';
 import { addOrganize, listOrganize, getOrganize, withStatus, nextTenPm, digestMessage, removeOrganize, markOpened, markReset } from './organize.js';
 import { addSaved, listSaved, removeSaved, getSaved, removeSavedByUrl } from './board.js';
-import { saveSubscription, addReminder, pushAll, runDueReminders, nextReminderAt } from './reminders.js';
+import { saveSubscription, addReminder, pushAll, pushTo, runDueReminders, nextReminderAt } from './reminders.js';
 
 // 把 Durable Object 的 SQL 包成和 D1 一樣的用法，讓 reminders.js 兩邊共用
 function d1Like(sql) {
@@ -54,6 +54,7 @@ export class Store extends DurableObject {
   async saveSubscription(sub) { return saveSubscription(this.e, sub); }
   async addReminder(r) { await addReminder(this.e, r); await this.reschedule(); }
   async pushAll(msg) { return pushAll(this.e, msg); }
+  async pushTo(endpoint, msg) { return pushTo(this.e, endpoint, msg); }
   async addSaved(item) { return addSaved(this.e, item); }
   async listSaved() { return listSaved(this.e); }
   async getSaved(id) { return getSaved(this.e, id); }
