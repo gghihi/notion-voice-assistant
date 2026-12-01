@@ -120,17 +120,21 @@ async function addGoals(env, pageId, goals) {
   catch (e) { throw new Error(e.status === 404 ? 'APP 沒有「目標完成庫」的權限（請在 Notion 把整合加進這個資料庫）' : '讀不到目標完成庫（' + e.message + '）'); }
   const props = Object.entries(gds.properties || {});
   const titleName = props.find(([, p]) => p.type === 'title')?.[0];
-  const backRel = props.find(([, p]) => p.type === 'relation' && p.relation?.data_source_id === env.NOTES_DS)?.[0];
+  const norm = (x) => String(x || '').replace(/-/g, '').toLowerCase(); // 編號有沒有「-」都算同一個
+  const backRel = props.find(([, p]) => p.type === 'relation' && norm(p.relation?.data_source_id) === norm(env.NOTES_DS))?.[0]
+    || props.find(([n, p]) => p.type === 'relation' && /工作專案規劃/.test(n))?.[0];
   const check = props.find(([, p]) => p.type === 'checkbox')?.[0];
   if (!titleName) throw new Error('目標完成庫沒有標題欄位');
-  let n = 0;
+  let n = 0; const ids = [];
   for (const g of goals) {
     const properties = { [titleName]: { title: rt(g) } };
     if (backRel) properties[backRel] = { relation: [{ id: pageId }] };
     if (check) properties[check] = { checkbox: false };
-    await call(env, '/pages', 'POST', { parent: { type: 'data_source_id', data_source_id: goalDs }, properties });
+    ids.push((await call(env, '/pages', 'POST', { parent: { type: 'data_source_id', data_source_id: goalDs }, properties })).id);
     n++;
   }
+  // 專案這一邊也連上（兩邊的關聯如果不是同步的，才不會漏）
+  if (ids.length) { try { await call(env, '/pages/' + pageId, 'PATCH', { properties: { [rel[0]]: { relation: ids.map((id) => ({ id })) } } }); } catch (e) { console.log('goal rel', e.message); } }
   return n;
 }
 
