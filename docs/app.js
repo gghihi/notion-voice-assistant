@@ -972,7 +972,7 @@ async function loadTplContent(db) {
   const box = $('tplc-' + db); if (!box) return;
   const id = $('tpl-' + db).value;
   tplContent[db] = null; box.hidden = true; box.innerHTML = '';
-  if (!id) return;
+  if (!id || db === 'projects') return; // 專案庫改用引導者模式填內容，不顯示這一格
   try {
     const { sections } = await api(`/api/template-outline?db=${db}&id=${encodeURIComponent(id)}`);
     if ($('tpl-' + db).value !== id) return;
