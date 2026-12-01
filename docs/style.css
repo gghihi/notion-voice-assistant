@@ -457,3 +457,10 @@ body[data-tab="video"] #videoThumb.book { aspect-ratio:auto; max-height:320px; o
 .g-sum p, .g-sum li { margin:2px 0; font-size:14px; white-space:pre-wrap; }
 .g-choice { display:grid; gap:10px; }
 .g-choice button { padding:14px; font-size:16px; }
+/* 引導者模式：全螢幕，內容置中 */
+.sheet.guide { inset:0; left:0; bottom:auto; transform:none; width:100%; height:100dvh; max-height:none; border-radius:0; border:none; animation:fade .2s;
+  padding:calc(14px + env(safe-area-inset-top)) max(16px, calc((100% - 560px) / 2)) calc(16px + env(safe-area-inset-bottom)); }
+.guide #gBody { flex:1; align-content:start; }
+.guide .g-nav { position:sticky; bottom:0; margin-top:auto; padding:10px 0 4px; background:var(--paper); }
+.g-row select { width:auto; flex:none; min-width:76px; }
+.g-row input[type=number] { min-width:80px; font-size:18px; }
