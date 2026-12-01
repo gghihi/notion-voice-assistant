@@ -1,7 +1,7 @@
 // 和 Notion 溝通。金鑰只在 Cloudflare 的 env.NOTION_TOKEN，不會送到網頁。
 const API = 'https://api.notion.com/v1';
 
-async function call(env, path, method = 'GET', body) {
+export async function call(env, path, method = 'GET', body) {
   const res = await fetch(API + path, {
     method,
     headers: {
@@ -58,7 +58,6 @@ export async function createNote(env, text, extra = {}, templateId, title, skipB
     parent: { type: 'data_source_id', data_source_id: env.NOTES_DS },
     properties: {
       Title: { title: [{ type: 'text', text: { content: (title && String(title).trim().slice(0, 200)) || noteTitle(text) } }] },
-      專案狀態: { select: { name: '點子階段' } },
       ...extra,
     },
     children: paragraphs(text),

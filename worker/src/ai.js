@@ -96,7 +96,7 @@ const TITLE_RULE = `標題規則：去掉時間詞（今天、明天、下週三
 例：「明天規劃s2 ep.1 錄yee集少一集」→「S2 EP.1 錄yee集少一集」；「下週想拍一支街訪影片問路人開心的事」→「街訪影片：路人的開心小事」。`;
 
 const SUGGEST = {
-  projects: { allow: ['專案狀態', '種類', '專案領域關鍵字'], role: '專案企劃', wantTitle: true, date: '執行日期' },
+  projects: { allow: ['種類', '專案領域關鍵字'], role: '專案企劃', wantTitle: true, date: '執行日期', kind: true },
   knowledge: { allow: ['關鍵字', '課堂筆記類別', '書筆記類別', '重要度'], role: '知識整理', wantTitle: false },
 };
 
@@ -108,7 +108,7 @@ export async function aiSuggest(env, db, text, fields, now = Date.now(), opts = 
   const dateKey = cfg.date && fields.some((f) => f.name === cfg.date) ? cfg.date : null;
   const prompt = `你是${cfg.role}助理，幫使用者整理 Notion 資料。現在是台灣時間 ${twIso(now)}。
 內容：「${text.slice(0, 3000)}」
-請回傳 JSON：{${cfg.wantTitle ? '"title": 標題（25 字內）, ' : ''}${dateKey ? `"${dateKey}": 內容提到的日期（YYYY-MM-DD，沒提到就 null）, ` : ''}${keys}}
+請回傳 JSON：{${cfg.kind ? '"kind": 這是「專案」（有目標、要完成的一件事）還是「節目」（固定播出的影片／廣播／podcast 系列或其中一集），只能填 "專案" 或 "節目", ' : ''}${cfg.wantTitle ? '"title": 標題（25 字內）, ' : ''}${dateKey ? `"${dateKey}": 內容提到的日期（YYYY-MM-DD，沒提到就 null）, ` : ''}${keys}}
 ${cfg.wantTitle ? (db === 'knowledge' ? '標題規則：依影片內文的重點，寫一個讓人一看就知道在講什麼的標題，不要照抄開頭、不要 hashtag。例：內文在講「AI 做的網站常見的 12 種被攻擊方式與檢查清單」→「AI 做的網站常見的 12 個資安漏洞」。' : TITLE_RULE) + '\n' : ''}分類只能從下列選項挑，不要自己發明；不確定就留空。
 ${optionsText(fields, cfg.allow)}`;
   // 知識庫要從幾百個關鍵字裡挑、還要讀整篇內文取標題，給它多一點時間
@@ -116,6 +116,7 @@ ${optionsText(fields, cfg.allow)}`;
   const props = filterSuggestions(r, fields, cfg.allow);
   if (dateKey && typeof r?.[dateKey] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r[dateKey])) props[dateKey] = r[dateKey];
   return {
+    ...(cfg.kind ? { kind: r?.kind === '節目' ? '節目' : '專案' } : {}),
     title: cfg.wantTitle && typeof r?.title === 'string' && r.title.trim() ? r.title.trim().slice(0, 100) : null,
     props,
   };

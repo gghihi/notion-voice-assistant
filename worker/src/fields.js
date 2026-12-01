@@ -9,7 +9,7 @@ export const DBS = {
   },
   tasks: {
     env: 'TASKS_DS', title: '任務內容',
-    fields: { 行動種類: 'select', '工作專案規劃 新版 1': { type: 'relation', db: 'projects' } },
+    fields: { 行動種類: 'select', 任務階段: 'select', '工作專案規劃 新版 1': { type: 'relation', db: 'projects' } },
   },
   knowledge: {
     env: 'KNOWLEDGE_DS', title: 'Name',

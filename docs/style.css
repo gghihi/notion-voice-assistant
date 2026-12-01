@@ -429,3 +429,31 @@ body[data-tab="video"] #videoThumb.book { aspect-ratio:auto; max-height:320px; o
 #burst { z-index:30; }
 /* 存好囉視窗：去整理庫 */
 .ask-org { display:block; width:100%; margin-top:12px; }
+
+/* 專案階段（確認卡最上面） */
+.stage-pick { display:grid; gap:8px; font-size:14px; color:var(--text-2); }
+.stage-chips { display:flex; flex-wrap:wrap; gap:8px; }
+#app .stage-chips button.chip, .guide button.chip { cursor:pointer; padding:5px 14px; font-size:14px; background:var(--paper); }
+#app .stage-chips button.chip.on, .guide button.chip.on { background:var(--yellow); box-shadow:var(--shadow-sm); }
+.guide-switch { display:grid !important; grid-template-columns:auto 1fr; align-items:center; gap:4px 10px !important; padding:10px 12px; border:2px dashed var(--ink); border-radius:12px; color:var(--text) !important; }
+.guide-switch input { width:22px; height:22px; grid-row:span 2; }
+.guide-switch span { font-weight:400; font-size:13px; color:var(--text-2); }
+/* 引導者模式視窗 */
+.guide { display:flex; flex-direction:column; gap:12px; max-height:92vh; }
+.g-steps { display:flex; gap:4px; }
+.g-steps i { flex:1; height:6px; border-radius:3px; background:var(--line, #ddd); }
+.g-steps i.on { background:var(--accent); }
+.g-q { margin:0; font-size:18px; font-weight:900; color:var(--ink); }
+#gBody { display:grid; gap:10px; }
+#gBody label { display:grid; gap:4px; font-size:14px; font-weight:700; color:var(--text-2); }
+#gBody textarea { min-height:90px; }
+.g-row { display:flex; gap:6px; align-items:center; }
+.g-row input { flex:1; }
+.g-task { display:grid; gap:6px; padding:10px; border:2px solid var(--ink); border-radius:12px; background:var(--paper); }
+.g-task.key { border-color:#e05a8a; box-shadow:3px 3px 0 #e05a8a; }
+.g-task .g-row select, .g-task .g-row input[type=date] { flex:1; padding:6px 8px; }
+.g-sum { border:2px solid var(--ink); border-radius:12px; padding:10px 12px; background:var(--paper); }
+.g-sum h3 { margin:0 0 6px; font-size:15px; display:flex; justify-content:space-between; align-items:center; }
+.g-sum p, .g-sum li { margin:2px 0; font-size:14px; white-space:pre-wrap; }
+.g-choice { display:grid; gap:10px; }
+.g-choice button { padding:14px; font-size:16px; }

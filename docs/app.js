@@ -69,6 +69,10 @@ async function aiSuggest(db, text, onTitle, wantTitle = false) {
     const r = await api('/api/ai/suggest', { db, text, wantTitle });
     if (r.notice) return aiNote(db, '🤖 ' + r.notice, 'warn');
     if (r.title && onTitle) onTitle(r.title);
+    if (db === 'projects' && r.kind) { // AI 判斷：專案還是節目
+      $('kindNote').hidden = false; $('kindNote').dataset.kind = 'ok';
+      $('kindNote').textContent = r.kind === '節目' ? '📺 AI 覺得這比較像「節目」：節目的引導流程之後會做，現在先照專案的方式存' : '📁 AI 判斷這是「專案」';
+    }
     await applyAi(db, r.props);
     const filled = Object.keys(r.props || {});
     if (r.title && onTitle) filled.unshift('標題');
@@ -1246,30 +1250,60 @@ $('noteNextBtn').onclick = () => {
   $('noteForm').hidden = false;
   lastAi.projects = {};
   panel('projects'); loadTemplates('projects').then(() => { if (!tplContent.projects) loadTplContent('projects'); });
-  msg('選好欄位後按「確認送出」');
+  msg('選好階段和欄位後按「確認送出」');
+  projectStage = ''; paintStages(); $('kindNote').hidden = true;
   const typed = $('noteTitle').value;
   aiPickTemplate('projects', text);
   aiSuggest('projects', text, (t) => { if ($('noteTitle').value === typed) $('noteTitle').value = t; });
 };
-$('saveBtn').onclick = async () => {
+// 專案狀態：確認卡最上面的大按鈕（選項照 Notion 的「專案狀態」）
+let projectStage = '';
+async function paintStages() {
+  const p = panel('projects'); await p.ready;
+  const box = $('stageChips'); box.innerHTML = '';
+  for (const name of p.options('專案狀態')) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'chip' + (name === projectStage ? ' on' : ''); b.textContent = name;
+    b.onclick = () => { projectStage = name; p.set('專案狀態', name); paintStages(); };
+    box.append(b);
+  }
+}
+// 存專案：guide＝引導者模式填的內容（沒有就是一般存法）
+async function saveProject(guide) {
   const text = $('text').value.trim();
-  if (!text) return msg('先寫點東西吧');
-  $('saveBtn').disabled = true; msg(tplWait('projects'));
-  try { const content = await collectTplContent('projects'); const r = await api('/api/note', { content, text, title: $('noteTitle').value, props: panels.projects ? panels.projects.collect() : undefined, templateId: $('tpl-projects').value }); $('text').value = ''; $('noteForm').hidden = true; tplManual.projects = false; aiTag('projects', false); lastAi.projects = {}; panels.projects?.reset(); loadTplContent('projects'); msg('✅ 已存到「專案庫」'); askOpen(r.url, '專案庫'); }
-  catch (e) { msg(e.message); }
+  if (!text) { msg('先寫點東西吧'); return null; }
+  msg(guide ? '存檔中…（目標、規劃一起存，約需 10～30 秒）' : tplWait('projects'));
+  const content = await collectTplContent('projects');
+  const props = panels.projects ? panels.projects.collect() : {};
+  if (projectStage) props['專案狀態'] = projectStage;
+  const r = await api('/api/note', { content, text, title: $('noteTitle').value, props, templateId: $('tpl-projects').value, guide: guide || undefined });
+  $('text').value = ''; $('noteForm').hidden = true; tplManual.projects = false; aiTag('projects', false); lastAi.projects = {}; panels.projects?.reset(); loadTplContent('projects');
+  projectStage = ''; $('guideOn').checked = false;
+  msg('✅ 已存到「專案庫」');
+  askOpen(r.url, '專案庫');
+  return r;
+}
+$('saveBtn').onclick = async () => {
+  if (!$('text').value.trim()) return msg('先寫點東西吧');
+  // 引導者模式：構想期不用規劃，直接存
+  if ($('guideOn').checked && projectStage !== '構想期') {
+    if (!projectStage) return msg('先選專案現在在哪個階段');
+    return openGuide();
+  }
+  $('saveBtn').disabled = true;
+  try { await saveProject(); } catch (e) { msg(e.message); }
   finally { $('saveBtn').disabled = false; }
 };
 
 // 欄位面板：第一次用到時才向後端讀取選項
 const panels = {};
 function panel(db) {
-  const defaults = { projects: { 專案狀態: '點子階段' }, tasks: {}, knowledge: { 知識庫性質: '課堂筆記', 觀看性質: '想看' } }[db];
+  const defaults = { projects: {}, tasks: {}, knowledge: { 知識庫性質: '課堂筆記', 觀看性質: '想看' } }[db];
   const isBook = (v) => v['知識庫性質'] === '書';
   const rules = db === 'knowledge' ? {
     書筆記類別: isBook, 書的通路: isBook, 書的型態: isBook, 出版日期: isBook,
     課堂筆記類別: (v) => !isBook(v), 課堂筆記通路: (v) => !isBook(v), 相關連結: (v) => !isBook(v),
     觀看性質: (v) => !isBook(v), // 書一律從「想看」開始，寫了筆記才變「正在看」，所以不用選
-  } : {};
+  } : db === 'projects' ? { 專案狀態: () => false } : {}; // 專案狀態改用上面的大按鈕選
   return (panels[db] ||= FieldPanel(db, $('fields-' + db), defaults, rules));
 }
 

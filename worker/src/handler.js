@@ -8,6 +8,7 @@ import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { parseWhen, twIso } from './when.js';
+import { fillGuide, createTasks, aiGoals, aiOutcome, aiPlan, aiTasks } from './guide.js';
 import { aiTask, aiSuggest, aiNotice, aiWriteNote, cleanNoteDraft, aiPickTemplate, aiTranscript } from './ai.js';
 
 
@@ -54,8 +55,8 @@ async function checkTemplate(env, db, id) {
   return (await listTemplates(env, env[DBS[db].env])).some((t) => t.id === id) ? id : false;
 }
 
-async function readJson(req) {
-  if (Number(req.headers.get('Content-Length') || 0) > 20000) return null;
+async function readJson(req, max = 20000) {
+  if (Number(req.headers.get('Content-Length') || 0) > max) return null;
   return req.json().catch(() => null);
 }
 
@@ -87,16 +88,41 @@ export default {
         return json({ ok: true, notion: await checkDataSources(env) }, 200, h);
       }
       if (url.pathname === '/api/note' && req.method === 'POST') {
-        const body = await readJson(req);
+        const body = await readJson(req, 80000); // 引導者模式會一起送目標、規劃、任務，給大一點
         const text = typeof body?.text === 'string' ? body.text.trim() : '';
         if (!text) return json({ error: '內容是空的' }, 400, h);
         if (text.length > MAX_TEXT) return json({ error: '內容太長（上限 5000 字）' }, 400, h);
         const tpl = await checkTemplate(env, 'projects', body.templateId);
         if (tpl === false) return json({ error: '找不到這個範本，請重新整理' }, 400, h);
-        const r = await createNote(env, text, toNotionProps('projects', body.props), tpl, body.title);
+        const props = toNotionProps('projects', body.props);
+        const g = body.guide && typeof body.guide === 'object' ? body.guide : null;
+        const isDay = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+        if (g && isDay(g.start)) props['執行日期'] = { date: { start: g.start, ...(isDay(g.end) && g.end > g.start ? { end: g.end } : {}) } };
+        const r = await createNote(env, text, props, tpl, body.title, !!g && !!tpl);
         if (tpl && Array.isArray(body.content)) { try { await fillTemplate(env, pageIdFromUrl(r.url), body.content); } catch (e) { console.log('fill', e.message); } }
+        if (g) {
+          // 引導者模式：目標、成果、規劃、檔案、任務
+          const pid = pageIdFromUrl(r.url);
+          try { r.filled = await fillGuide(env, pid, g); } catch (e) { console.log('guide', e.message); r.filled = []; }
+        }
         await remember(env, 'projects', (body.title && String(body.title).trim()) || text.split('\n')[0], r.url);
         return json(r, 200, h);
+      }
+      if (url.pathname === '/api/guide/tasks' && req.method === 'POST') {
+        // 引導者模式的任務：專案存好後另外送（一次請求能呼叫 Notion 的次數有限）；只能連到公佈欄上剛存的專案
+        const body = await readJson(req, 40000);
+        const pid = pageIdFromUrl(body?.url);
+        const saved = pid && (await store(env).listSaved()).some((x) => x.db === 'projects' && pageIdFromUrl(x.url) === pid);
+        if (!saved) return json({ error: '找不到剛存的專案' }, 400, h);
+        return json({ tasks: await createTasks(env, pid, body.tasks) }, 200, h);
+      }
+      if (url.pathname === '/api/guide/ai' && req.method === 'POST') {
+        // 引導者模式的 AI：整理目標／成果、起草規劃、列任務（只回草稿，不寫 Notion）
+        const body = await readJson(req, 40000);
+        const fn = { goals: aiGoals, outcome: aiOutcome, plan: aiPlan, tasks: aiTasks }[body?.step];
+        if (!fn) return json({ error: '資料不完整' }, 400, h);
+        try { return json(await fn(env, body), 200, h); }
+        catch (e) { if (e.kind) return json({ error: aiNotice(e) || 'AI 小幫手已關閉，請自己填寫' }, 503, h); throw e; }
       }
       if (url.pathname === '/api/ai/template' && req.method === 'POST') {
         // AI 依內容挑範本

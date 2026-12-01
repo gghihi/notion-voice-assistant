@@ -50,9 +50,12 @@
       </div>
       <div id="noteForm" class="card" hidden>
         <p class="ai-note" id="ai-projects" hidden></p>
+        <p class="ai-note" id="kindNote" hidden></p>
+        <div class="stage-pick"><b>這個專案現在在哪個階段？</b><div class="stage-chips" id="stageChips"></div></div>
         <label>標題<input id="noteTitle"></label>
         <div class="fields" id="fields-projects"></div>
         <div class="tpl-content" id="tplc-projects" hidden></div>
+        <label class="guide-switch"><input type="checkbox" id="guideOn"> 🧭 開啟引導者模式<span>一步一步問你時間、目標、成果，AI 幫你規劃內容和任務（構想期會直接存）</span></label>
         <button id="saveBtn">確認送出</button>
       </div>
     </div>
@@ -135,6 +138,18 @@
     <div class="sheet-head"><h2>📌 公佈欄</h2><button class="x" id="boardClose" type="button" aria-label="收起">✕</button></div>
     <p class="hint">最近 7 天存進 Notion 的東西，滿 7 天會自動撕掉。點標題可以打開 Notion。</p>
     <div class="notes" id="boardList"></div>
+  </section>
+  <!-- 引導者模式：一步一步規劃專案 -->
+  <div class="sheet-bg" id="guideBg" hidden></div>
+  <section class="sheet guide" id="guideSheet" hidden aria-label="引導者模式">
+    <div class="sheet-head"><h2>🧭 <span id="gTitle">引導者模式</span></h2><button class="x" id="guideClose" type="button" aria-label="關閉">✕</button></div>
+    <div class="g-steps" id="gSteps"></div>
+    <p class="ai-note" id="gNote" hidden></p>
+    <div id="gBody"></div>
+    <div class="row g-nav">
+      <button class="pill danger" id="gBack" type="button">← 上一步</button>
+      <button class="pill" id="gNext" type="button">下一步 →</button>
+    </div>
   </section>
   <div class="sheet-bg" id="noteBg" hidden></div>
   <section class="sheet" id="noteSheet" hidden aria-label="寫筆記">
@@ -239,5 +254,6 @@
 <script src="sound.js"></script>
 <script src="fields.js"></script>
 <script src="app.js"></script>
+<script src="guide.js"></script>
 </body>
 </html>
