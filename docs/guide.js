@@ -261,7 +261,7 @@ $('gNext').onclick = async () => {
     G = null; gStep = 0; closeGuide();
     if (tasks.length) { // 專案存好了，再存任務（分開送，一次請求能呼叫 Notion 的次數有限）
       msg(`✅ 專案存好了，正在存 ${tasks.length} 個任務…`);
-      try { const t = await api('/api/guide/tasks', { url: r.url, tasks }); msg(`✅ 已存到「專案庫」，還有 ${t.tasks} 個任務`); }
+      try { const t = await api('/api/guide/tasks', { url: r.url, tasks }); msg(`✅ 已存到「專案庫」，還有 ${t.tasks} 個任務` + (r.goalError ? `；目標沒寫進目標完成庫：${r.goalError}` : '')); }
       catch (e) { msg('專案存好了，但任務沒存成功：' + e.message + '（可以到任務庫手動新增）'); }
     }
     if (typeof celebrate === 'function') celebrate();

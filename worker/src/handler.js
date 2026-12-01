@@ -103,7 +103,7 @@ export default {
         if (g) {
           // 引導者模式：目標、成果、規劃、檔案、任務
           const pid = pageIdFromUrl(r.url);
-          try { r.filled = await fillGuide(env, pid, g); } catch (e) { console.log('guide', e.message); r.filled = []; }
+          try { const f = await fillGuide(env, pid, g); r.filled = [...f]; if (f.goalError) r.goalError = f.goalError; } catch (e) { console.log('guide', e.message); r.filled = []; }
         }
         await remember(env, 'projects', (body.title && String(body.title).trim()) || text.split('\n')[0], r.url);
         return json(r, 200, h);

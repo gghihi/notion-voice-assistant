@@ -1278,7 +1278,7 @@ async function saveProject(guide) {
   const r = await api('/api/note', { content, text, title: $('noteTitle').value, props, templateId: $('tpl-projects').value, guide: guide || undefined });
   $('text').value = ''; $('noteForm').hidden = true; tplManual.projects = false; aiTag('projects', false); lastAi.projects = {}; panels.projects?.reset(); loadTplContent('projects');
   projectStage = ''; $('guideOn').checked = false;
-  msg('✅ 已存到「專案庫」');
+  msg(r.goalError ? '✅ 已存到「專案庫」，但目標沒寫進目標完成庫：' + r.goalError + '（先寫成待辦清單）' : '✅ 已存到「專案庫」');
   askOpen(r.url, '專案庫');
   return r;
 }

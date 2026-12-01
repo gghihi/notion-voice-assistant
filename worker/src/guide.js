@@ -111,15 +111,18 @@ async function addAfterLast(env, sec, blocks) {
 async function addGoals(env, pageId, goals) {
   if (!goals.length) return 0;
   const ds = await call(env, '/data_sources/' + env.NOTES_DS);
-  const rel = Object.entries(ds.properties || {}).find(([n, p]) => p.type === 'relation' && /目標/.test(n));
+  const rels = Object.entries(ds.properties || {}).filter(([, p]) => p.type === 'relation');
+  const rel = rels.find(([n]) => n === '目標完成庫') || rels.find(([n]) => /目標/.test(n));
   const goalDs = rel?.[1]?.relation?.data_source_id;
-  if (!goalDs) return 0;
-  const gds = await call(env, '/data_sources/' + goalDs);
+  if (!goalDs) throw new Error('專案庫裡找不到「目標完成庫」關聯欄位');
+  let gds;
+  try { gds = await call(env, '/data_sources/' + goalDs); }
+  catch (e) { throw new Error(e.status === 404 ? 'APP 沒有「目標完成庫」的權限（請在 Notion 把整合加進這個資料庫）' : '讀不到目標完成庫（' + e.message + '）'); }
   const props = Object.entries(gds.properties || {});
   const titleName = props.find(([, p]) => p.type === 'title')?.[0];
   const backRel = props.find(([, p]) => p.type === 'relation' && p.relation?.data_source_id === env.NOTES_DS)?.[0];
   const check = props.find(([, p]) => p.type === 'checkbox')?.[0];
-  if (!titleName) return 0;
+  if (!titleName) throw new Error('目標完成庫沒有標題欄位');
   let n = 0;
   for (const g of goals) {
     const properties = { [titleName]: { title: rt(g) } };
@@ -135,7 +138,8 @@ async function addGoals(env, pageId, goals) {
 export async function fillGuide(env, pageId, g) {
   const done = [];
   const goals = list(g.goals, 10, 100);
-  try { if (await addGoals(env, pageId, goals)) done.push('目標'); } catch (e) { console.log('goals', e.message); }
+  let goalError = null;
+  try { if (await addGoals(env, pageId, goals)) done.push('目標'); } catch (e) { console.log('goals', e.message, e.code || ''); goalError = e.message; }
   const map = await findSections(env, pageId);
   const kidsOf = async (sec) => (sec ? listChildren(env, sec.id) : []);
   const plan = g.plan && typeof g.plan === 'object' ? g.plan : {};
@@ -175,6 +179,7 @@ export async function fillGuide(env, pageId, g) {
       done.push('檔案');
     }
   } catch (e) { console.log('files', e.message); }
+  if (goalError) done.goalError = goalError;
   return done;
 }
 
