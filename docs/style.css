@@ -464,3 +464,10 @@ body[data-tab="video"] #videoThumb.book { aspect-ratio:auto; max-height:320px; o
 .guide .g-nav { position:sticky; bottom:0; margin-top:auto; padding:10px 0 4px; background:var(--paper); }
 .g-row select { width:auto; flex:none; min-width:76px; }
 .g-row input[type=number] { min-width:80px; font-size:18px; }
+
+/* 引導者模式：復原／重做 */
+.guide .sheet-head { gap:8px; }
+.guide .sheet-head h2 { flex:1; font-size:18px; }
+.g-undo { display:flex; gap:6px; }
+.g-undo .small-btn { padding:5px 9px; font-size:13px; }
+.g-undo .small-btn:disabled { opacity:.35; cursor:default; }

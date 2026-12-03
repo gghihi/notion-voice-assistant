@@ -207,6 +207,29 @@ function gTaskCard(t) {
   return card;
 }
 
+// ---------- 復原／重做：每次改動記一份快照（填的內容＋在第幾步） ----------
+let gHist = [], gFut = [], gRestoring = false, gTimer = null;
+const gSnap = () => { const { planAsked, tasksAsked, ...rest } = G; return JSON.stringify({ G: rest, step: gStep }); };
+function gRecord() {
+  if (!G || gRestoring) return;
+  const now = gSnap();
+  if (gHist[gHist.length - 1] === now) return paintUndo();
+  gHist.push(now); if (gHist.length > 100) gHist.shift();
+  gFut = []; paintUndo();
+}
+function gApply(snap) {
+  const { G: g, step } = JSON.parse(snap);
+  G = { ...g, planAsked: G.planAsked, tasksAsked: G.tasksAsked }; // AI 已經跑過就不要因為復原又重跑
+  gStep = step; gRestoring = true; gNote(''); render(); gRestoring = false; paintUndo();
+}
+function paintUndo() { $('gUndo').disabled = gHist.length < 2; $('gRedo').disabled = !gFut.length; }
+function gUndo() { clearTimeout(gTimer); gRecord(); if (gHist.length < 2) return; gFut.push(gHist.pop()); gApply(gHist[gHist.length - 1]); gNote('↶ 已復原上一個動作'); }
+function gRedo() { if (!gFut.length) return; const s = gFut.pop(); gHist.push(s); gApply(s); gNote('↷ 已重做'); }
+$('gUndo').onclick = gUndo;
+$('gRedo').onclick = gRedo;
+// 打字停下來 0.6 秒才記一次，不會一個字一個字復原
+['input', 'change'].forEach((ev) => $('gBody').addEventListener(ev, () => { clearTimeout(gTimer); gTimer = setTimeout(gRecord, 600); }));
+
 // ---------- 流程控制 ----------
 function render() {
   const s = STEPS[gStep];
@@ -219,6 +242,7 @@ function render() {
   $('gNext').hidden = s.key === 'taskAsk';
   $('gNext').textContent = s.key === 'review' ? '💾 存進 Notion' : '下一步 →';
   $('guideSheet').scrollTop = y;
+  gRecord(); // 每次畫面重畫（新增、刪除、AI 填好、換步驟）都記一份
 }
 function go(i) {
   gNote('');
@@ -226,6 +250,7 @@ function go(i) {
   render(); $('guideSheet').scrollTop = 0;
 }
 function openGuide() {
+  if (!G) { gHist = []; gFut = []; }
   if (!G) G = { start: gDay(new Date()), dur: 1, unit: '月', goalsText: '', goals: [], outcomeText: '', outcome: '', plan: {}, links: [], images: [], taskMode: false, tasks: [] };
   $('guideSheet').hidden = false; $('guideBg').hidden = false;
   go(gStep);
