@@ -83,12 +83,14 @@ function gListEditor(box, items, placeholder, max = 10) { // 一行一個項目�
   paint(); box.append(wrap);
 }
 async function gAi(step, extra = {}) {
-  gNote('✨ AI 整理中…', 'wait'); $('gNext').disabled = true; $('gBack').disabled = true;
+  const label = { goals: '把你說的整理成一條一條的目標', outcome: '整理預期成果', plan: '依目標和成果起草規劃（約 10～20 秒）', tasks: '列出任務、分階段、標出關鍵任務（約 10～20 秒）' }[step];
+  gNote(''); busyStart('✨ AI 整理中', label); $('gNext').disabled = true; $('gBack').disabled = true;
+  let ok = false;
   try {
     const r = await api('/api/guide/ai', { step, title: $('noteTitle').value, idea: $('text').value, start: G.start, end: gEnd(), goals: G.goals.filter(Boolean), outcome: G.outcome, strategy: G.plan.strategy, ...extra });
-    gNote(''); return r;
-  } catch (e) { gNote('🤖 ' + e.message + '（可以自己填）', 'warn'); return null; }
-  finally { $('gNext').disabled = false; $('gBack').disabled = false; }
+    ok = true; return r;
+  } catch (e) { gNote(isStop(e) ? '⏹ 已停止 AI，可以自己填' : '🤖 ' + e.message + '（可以自己填）', 'warn'); return null; }
+  finally { busyEnd(ok, '', true); $('gNext').disabled = false; $('gBack').disabled = false; }
 }
 
 // ---------- 每一步 ----------

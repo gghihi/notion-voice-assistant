@@ -471,3 +471,8 @@ body[data-tab="video"] #videoThumb.book { aspect-ratio:auto; max-height:320px; o
 .g-undo { display:flex; gap:6px; }
 .g-undo .small-btn { padding:5px 9px; font-size:13px; }
 .g-undo .small-btn:disabled { opacity:.35; cursor:default; }
+
+/* AI 橫幅：停止按鈕 */
+.ai-busy-side { display:grid; gap:6px; justify-items:center; }
+.ai-busy-stop { border:2px solid var(--ink); border-radius:999px; padding:4px 12px; background:#fff; color:#111; font-weight:800; font-size:14px; box-shadow:2px 2px 0 #111; cursor:pointer; }
+.ai-busy-stop:active { transform:translate(2px,2px); box-shadow:none; }

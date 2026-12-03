@@ -64,9 +64,12 @@ function aiNote(db, text, kind = 'ok') {
 async function aiSuggest(db, text, onTitle, wantTitle = false) {
   if (!aiEnabled()) return aiNote(db, '');
   if (!text) return;
-  aiNote(db, '✨ AI 整理中…', 'wait');
+  aiNote(db, '');
+  busyStart('✨ AI 整理中', db === 'knowledge' ? '讀內文、取標題、挑關鍵字（約 5～20 秒）' : '幫你取標題、挑欄位（約 5～10 秒）');
+  let ok = false;
   try {
     const r = await api('/api/ai/suggest', { db, text, wantTitle });
+    ok = true;
     if (r.notice) return aiNote(db, '🤖 ' + r.notice, 'warn');
     if (r.title && onTitle) onTitle(r.title);
     if (db === 'projects' && r.kind) { // AI 判斷：專案還是節目
@@ -77,7 +80,8 @@ async function aiSuggest(db, text, onTitle, wantTitle = false) {
     const filled = Object.keys(r.props || {});
     if (r.title && onTitle) filled.unshift('標題');
     aiNote(db, filled.length ? '✨ AI 幫你填了：' + filled.join('、') + '（都可以改）' : '🤖 AI 看過了，沒有找到適合的分類', filled.length ? 'ok' : 'warn');
-  } catch (e) { aiNote(db, '🤖 AI 沒回應：' + e.message, 'warn'); }
+  } catch (e) { aiNote(db, isStop(e) ? '⏹ 已停止 AI，請自己填' : '🤖 AI 沒回應：' + e.message, 'warn'); }
+  finally { busyEnd(ok, '', true); }
 }
 
 // 預設開啟；在設定裡可以關掉
@@ -473,22 +477,35 @@ function keepTranscript(id, lines) {
 // ===== AI 工作中：畫面最上方的大橫幅＋做完的提醒 =====
 // APP 在畫面上：音效＋震動＋彩帶；APP 在背景：後端推播通知到這支手機（service worker 會判斷要不要跳）
 let busyDepth = 0, busyT0 = 0, busyTick = null, busyPending = null;
+let busyCtl = null, busyStopped = false; // 按「停止」時用來中斷正在跑的 AI 請求
 function busyStart(title, step) {
   if (busyDepth++ > 0) return; // 已經在跑（一鍵整理的中間步驟）：標題和步驟由外層決定
+  busyCtl = new AbortController(); busyStopped = false;
   busyT0 = Date.now(); $('aiBusyTitle').textContent = title || 'AI 工作中';
   $('aiBusy').hidden = false; paintBusyTime(); busyTick = setInterval(paintBusyTime, 1000);
   busyStep(step || '');
 }
 function busyStep(t) { $('aiBusyStep').textContent = t; }
+// ⏹ 停止：中斷正在跑的 AI 請求，收起橫幅
+$('aiBusyStop').onclick = () => {
+  if (!busyCtl) return;
+  busyStopped = true; busyCtl.abort();
+  busyDepth = 0; clearInterval(busyTick); $('aiBusy').hidden = true;
+  msg('⏹ 已停止 AI，可以自己填，或再按一次讓 AI 重來');
+};
+const isStop = (e) => e?.stopped || e?.name === 'AbortError';
 function paintBusyTime() {
   const s = Math.floor((Date.now() - busyT0) / 1000);
   $('aiBusyTime').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
 }
 // ok＝成功；text＝完成時要說的話（失敗時不另外跳，錯誤原因已經寫在筆記本裡）
-function busyEnd(ok, text) {
+// quiet＝很快的小事（填欄位、挑範本）：做完只收起橫幅，不放彩帶
+function busyEnd(ok, text, quiet = false) {
   if (busyDepth > 0) busyDepth--;
   if (busyDepth > 0) return; // 一鍵整理的中間步驟：等最後一步再提醒
-  clearInterval(busyTick); $('aiBusy').hidden = true;
+  clearInterval(busyTick); $('aiBusy').hidden = true; busyCtl = null;
+  if (busyStopped) return; // 使用者按了停止：已經說明過了
+  if (quiet) return;
   if (!ok) { Sound.play('error'); return; }
   if (document.visibilityState === 'visible') aiDoneCheer(text);
   else { busyPending = text; localNotify(text); } // 回到 APP 時再放彩帶
@@ -532,7 +549,7 @@ async function genTranscript(it, notify = false) {
     $('trBtn').textContent = '🔄 重新產生逐字稿';
     ok = true;
     return true;
-  } catch (e) { if (noteGone(e)) return false; if (noteItem === it) $('trStatus').textContent = '🤖 ' + e.message; return false; }
+  } catch (e) { if (noteGone(e)) return false; if (noteItem === it) $('trStatus').textContent = isStop(e) ? '⏹ 已停止' : '🤖 ' + e.message; return false; }
   finally {
     if (noteItem === it) { $('trBtn').disabled = false; renderTranscript(); }
     busyEnd(ok, '📜 逐字稿好了！點時間可以跳到那裡播放，AI 撰寫也會參考它');
@@ -558,7 +575,7 @@ $('aiOne').onclick = async () => {
       $('aiStatus').textContent = '📜 第 1 步：先把影片聽寫成逐字稿…（長影片約 2～4 分鐘）';
       busyStep('第 1 步／共 2 步：聽寫逐字稿（長影片約 2～4 分鐘）');
       const ok = await genTranscript(it);
-      if (noteItem !== it) return;
+      if (noteItem !== it || busyStopped) return;
       // 逐字稿失敗也沒關係，改成直接看影片整理
       $('aiStatus').textContent = ok ? '✨ 第 2 步：照範本架構整理重點…' : '📜 逐字稿沒成功，改成直接看影片整理…';
       busyStep(ok ? '第 2 步／共 2 步：照範本架構整理重點' : '逐字稿沒成功，改成直接看影片整理');
@@ -825,7 +842,7 @@ async function runAi(only) {
     await openNote(it); // 用剛剛的草稿重新排版
     setMode(true); // 留在 AI 模式，下面直接看到寫好的樣子
     ok = true;
-  } catch (e) { if (!noteGone(e)) $('aiStatus').textContent = '🤖 ' + e.message; }
+  } catch (e) { if (!noteGone(e)) $('aiStatus').textContent = isStop(e) ? '⏹ 已停止 AI' : '🤖 ' + e.message; }
   finally {
     clearInterval(timer); $('aiGo').disabled = false;
     busyEnd(ok, '✨ AI 寫好了！下面是筆記的樣子，要改就切到「手動撰寫」，沒問題就按「存起來」');
@@ -1209,11 +1226,13 @@ function getToken() { try { return localStorage.getItem('token'); } catch { retu
 function setToken(t) { try { t ? localStorage.setItem('token', t) : localStorage.removeItem('token'); } catch {} }
 
 async function api(path, body) {
-  const res = await fetch(API + path, {
+  let res;
+  try { res = await fetch(API + path, {
+    signal: busyCtl && path !== '/api/upload' ? busyCtl.signal : undefined, // AI 橫幅開著時，按停止可以中斷
     method: body ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (getToken() || '') },
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }); } catch (e) { if (e.name === 'AbortError') { const err = new Error('已停止'); err.stopped = true; throw err; } throw e; }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/api/login') { setToken(null); show(); }
   if (!res.ok) { const err = new Error(data.error || '發生錯誤'); err.gone = !!data.gone; throw err; } // gone：整理庫裡已經沒有這一筆
@@ -1350,10 +1369,14 @@ $('parseBtn').onclick = async () => {
   if (!text) return msg('先說或打一句任務吧');
   msg('讀取中…');
   try {
-    if (aiEnabled()) msg('✨ AI 理解中…');
-    const pick = aiPickTemplate('tasks', text);
-    const r = await api('/api/schedule/parse', { text, ai: aiEnabled() });
-    await pick;
+    if (aiEnabled()) { msg(''); busyStart('✨ AI 理解中', '看懂要做什麼、什麼時間（約 3～8 秒）'); }
+    let r;
+    try {
+      const pick = aiPickTemplate('tasks', text);
+      try { r = await api('/api/schedule/parse', { text, ai: aiEnabled() }); }
+      catch (e) { if (!isStop(e)) throw e; r = await (busyCtl = null, api('/api/schedule/parse', { text, ai: false })); } // 停止 AI：改用一般方式看時間
+      await pick;
+    } finally { if (aiEnabled()) busyEnd(true, '', true); }
     $('planTitle').value = r.title;
     $('planAt').value = r.at ? toLocalInput(r.at) : '';
     $('planForm').hidden = false;
@@ -1543,7 +1566,9 @@ async function aiPickTemplate(db, text) {
   if (!aiEnabled() || tplManual[db] || !text) return;
   try {
     await loadTemplates(db);
-    const { templateId } = await api('/api/ai/template', { db, text });
+    busyStart('✨ AI 整理中', '幫你挑範本');
+    let templateId;
+    try { ({ templateId } = await api('/api/ai/template', { db, text })); } finally { busyEnd(true, '', true); }
     if (!templateId || tplManual[db] || $('tpl-' + db).value === templateId) { if (templateId) aiTag(db, true); return; }
     $('tpl-' + db).value = templateId; aiTag(db, true);
     tplJobs[db] = applyTemplate(db); if (db !== 'knowledge') loadTplContent(db);
