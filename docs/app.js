@@ -515,8 +515,18 @@ function aiDoneCheer(text) {
   celebrate(18); msg(text);
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && busyPending) { const t = busyPending; busyPending = null; aiDoneCheer(t); }
+  if (document.visibilityState !== 'visible') return;
+  if (busyPending) { const t = busyPending; busyPending = null; aiDoneCheer(t); }
+  clearAiNotices();
 });
+// 回到 APP：收掉「AI 做好了」的通知和圖示上的未讀數字（已經看到了）
+async function clearAiNotices() {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    (await reg?.getNotifications({ tag: 'ai-done' }))?.forEach((n) => n.close());
+    navigator.clearAppBadge?.();
+  } catch {}
+}
 // 這支手機的推播地址（有開通知才有）：送給後端，AI 做完只推給這支手機
 async function pushEndpoint() {
   try {
