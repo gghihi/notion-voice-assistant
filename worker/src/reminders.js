@@ -23,6 +23,7 @@ export async function pushAll(env, message) {
     if (r === 'ok') ok++;
     if (r === 'gone') await env.DB.prepare('DELETE FROM push_subs WHERE endpoint = ?').bind(sub.endpoint).run();
   }
+  console.log('push all', JSON.stringify({ devices: results.length, ok, title: message.title }));
   return { devices: results.length, ok };
 }
 
@@ -30,8 +31,9 @@ export async function pushAll(env, message) {
 export async function pushTo(env, endpoint, message) {
   if (typeof endpoint !== 'string' || !endpoint) return 'none';
   const { results } = await env.DB.prepare('SELECT endpoint, p256dh, auth FROM push_subs WHERE endpoint = ?').bind(endpoint).all();
-  if (!results.length) return 'none';
+  if (!results.length) { console.log('push to: 這台裝置沒登記'); return 'none'; }
   const r = await sendPush(results[0], message, env);
+  console.log('push to', r, message.title);
   if (r === 'gone') await env.DB.prepare('DELETE FROM push_subs WHERE endpoint = ?').bind(endpoint).run();
   return r;
 }

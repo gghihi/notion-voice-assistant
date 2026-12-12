@@ -505,7 +505,10 @@ function busyEnd(ok, text, quiet = false) {
   if (busyDepth > 0) return; // 一鍵整理的中間步驟：等最後一步再提醒
   clearInterval(busyTick); $('aiBusy').hidden = true; busyCtl = null;
   if (busyStopped) return; // 使用者按了停止：已經說明過了
-  if (quiet) return;
+  if (quiet) { // 很快的小事：在畫面上就只收起橫幅；切到別的 APP 時還是要跳通知（後端不會推這種的）
+    if (ok && document.visibilityState !== 'visible') localNotify(busyTitleDone(), true);
+    return;
+  }
   if (!ok) { Sound.play('error'); return; }
   if (document.visibilityState === 'visible') aiDoneCheer(text);
   else { busyPending = text; localNotify(text); } // 回到 APP 時再放彩帶
@@ -536,12 +539,14 @@ async function pushEndpoint() {
   } catch { return undefined; }
 }
 // 沒有推播地址時的備案：APP 自己跳通知（APP 還在背景跑才有用）
-async function localNotify(text) {
+// force＝後端不會推播的小事（例如任務的 AI 理解），一定由 APP 自己跳
+async function localNotify(text, force = false) {
   try {
-    if (await pushEndpoint()) return; // 後端會推播，不用重複
-    if (Notification.permission === 'granted') (await navigator.serviceWorker?.getRegistration())?.showNotification('✨ AI 做好了', { body: text, tag: 'ai-done' });
+    if (!force && await pushEndpoint()) return; // 後端會推播，不用重複
+    if (Notification.permission === 'granted') (await navigator.serviceWorker?.getRegistration())?.showNotification('✨ AI 做好了', { body: text, tag: 'ai-done', renotify: true, requireInteraction: true, vibrate: [200, 100, 200], icon: 'icon-192.png', badge: 'icon-192.png' });
   } catch {}
 }
+const busyTitleDone = () => ($('aiBusyTitle').textContent.replace(/^[^\p{L}]+/u, '').replace(/中$/, '') || 'AI') + '好了，回來確認一下吧';
 
 // 產生逐字稿；成功回 true（一鍵整理也會用到；notify＝做完要不要推播）
 async function genTranscript(it, notify = false) {
