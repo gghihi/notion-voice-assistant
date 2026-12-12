@@ -17,3 +17,9 @@ test('任務欄位：連到專案、日期區間', () => {
   const q = taskProps({ title: 'x', start: '2026-12-01', end: '2026-12-01' }, 'abc');
   assert.deepEqual(q['日期'], { date: { start: '2026-12-01' } });
 });
+
+test('引導者任務：含時間的日期寫成台灣時間', () => {
+  const y = new Date().getFullYear() + 1;
+  const p = taskProps({ title: '開會', start: `${y}-03-02T14:00`, end: `${y}-03-02T15:30` }, 'abc');
+  assert.deepEqual(p['日期'].date, { start: `${y}-03-02T14:00:00+08:00`, end: `${y}-03-02T15:30:00+08:00` });
+});

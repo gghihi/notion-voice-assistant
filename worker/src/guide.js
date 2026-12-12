@@ -1,5 +1,6 @@
 // 專案「引導者模式」：一步一步問目標、成果，AI 起草規劃與任務，最後一次存進 Notion
 import { askGemini } from './ai.js';
+import { taskDate } from './when.js';
 import { call, listChildren, insertAfter, updateBlock, appendBlocks, paragraphs } from './notion.js';
 
 const str = (v, n = 500) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
@@ -196,15 +197,18 @@ export function taskProps(t, projectId) {
   };
   if (STAGES.includes(t.stage)) props['任務階段'] = { select: { name: t.stage } };
   if (KINDS.includes(t.kind) || t.kind === '個人') props['行動種類'] = { select: { name: t.kind } };
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t.start || '')) props['日期'] = { date: { start: t.start, ...(/^\d{4}-\d{2}-\d{2}$/.test(t.end || '') && t.end > t.start ? { end: t.end } : {}) } };
+  const d = taskDate({ start: t.start, end: t.end || undefined }); // 「2026-12-09」或「2026-12-09T15:00」
+  if (d) props['日期'] = { date: { start: d.start, ...(d.end ? { end: d.end } : {}) } };
   return props;
 }
 export async function createTasks(env, projectId, tasks) {
-  let n = 0;
+  const out = []; // 每個建好的任務：標題、網址、提醒時間
   for (const t of (Array.isArray(tasks) ? tasks : []).slice(0, 30)) {
     if (!str(t?.title)) continue;
-    await call(env, '/pages', 'POST', { parent: { type: 'data_source_id', data_source_id: env.TASKS_DS }, properties: taskProps(t, projectId) });
-    n++;
+    const page = await call(env, '/pages', 'POST', { parent: { type: 'data_source_id', data_source_id: env.TASKS_DS }, properties: taskProps(t, projectId) });
+    const d = taskDate({ start: t.start });
+    const remindAt = Number(t.remindAt);
+    out.push({ title: str(t.title, 200), url: page.url, at: d?.at, allDay: d?.allDay, remindAt: d && Number.isFinite(remindAt) && remindAt > Date.now() - 60000 && remindAt < Date.now() + 5 * 365 * 86400000 ? remindAt : null });
   }
-  return n;
+  return out;
 }

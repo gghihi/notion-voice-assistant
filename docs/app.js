@@ -1418,12 +1418,22 @@ function toLocalInput(ts) { const d = new Date(ts); return `${d.getFullYear()}-$
 // 任務的日期，比照 Notion：開始／結束日期、包含時間、提醒（提醒由 APP 推播，Notion 的提醒程式設定不到）
 const REMIND_DAY = [['none', '無'], ['d0', '活動當天（上午 9:00）'], ['d1', '1 天前（上午 9:00）'], ['d2', '2 天前（上午 9:00）'], ['w1', '1 週前（上午 9:00）']];
 const REMIND_TIME = [['none', '無'], ['m0', '活動開始時'], ['m5', '5 分鐘前'], ['m10', '10 分鐘前'], ['m15', '15 分鐘前'], ['m30', '30 分鐘前'], ['m60', '1 小時前'], ['m120', '2 小時前'], ['d1', '1 天前'], ['d2', '2 天前']];
-function setPlanRemindOptions(keep) {
-  const time = $('planHasTime').checked;
+// 把提醒選項放進下拉選單；原本選的還能用就保留，不然用預設（有時間＝開始時、整天＝當天 9 點）
+function fillRemindSelect(sel, time, keepValue) {
   const opts = time ? REMIND_TIME : REMIND_DAY;
-  const sel = $('planRemind'), old = keep ? sel.value : null;
   sel.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
-  sel.value = opts.some(([v]) => v === old) ? old : (time ? 'm0' : 'd0');
+  sel.value = opts.some(([v]) => v === keepValue) ? keepValue : (time ? 'm0' : 'd0');
+  return sel.value;
+}
+// 算出提醒的時間戳：start 是「2026-12-09」或「2026-12-09T15:00」，code 是選單的值；無＝null
+function remindAtOf(start, code) {
+  if (!start || !code || code === 'none') return null;
+  const startTs = new Date(start.length > 10 ? start : start + 'T09:00').getTime(); // 整天的任務，提醒以上午 9 點算
+  const n = Number(code.slice(1));
+  return code[0] === 'm' ? startTs - n * 60000 : startTs - n * (code[0] === 'w' ? 7 : 1) * 86400000;
+}
+function setPlanRemindOptions(keep) {
+  fillRemindSelect($('planRemind'), $('planHasTime').checked, keep ? $('planRemind').value : null);
 }
 function setPlanTime(on) {
   $('planHasTime').checked = on;
@@ -1445,18 +1455,12 @@ $('planStart').onchange = () => { if ($('planHasEnd').checked && $('planEnd').va
 setPlanTime(false);
 // 把畫面上的日期變成要送給後端的資料：{ date:{start,end}, remindAt }
 function planDate() {
-  const start = $('planStart').value, time = $('planHasTime').checked;
+  const start = $('planStart').value;
   if (!start) return { error: '請選擇日期' };
   const end = $('planHasEnd').checked ? $('planEnd').value : '';
   if (end && end < start) return { error: '結束日期不能比開始早' };
-  const startTs = new Date(time ? start : start + 'T09:00').getTime(); // 整天的任務，提醒以上午 9 點算
-  const r = $('planRemind').value;
-  let remindAt = null;
-  if (r !== 'none') {
-    const n = Number(r.slice(1));
-    remindAt = r[0] === 'm' ? startTs - n * 60000 : startTs - n * (r[0] === 'w' ? 7 : 1) * 86400000;
-    if (remindAt < Date.now() - 60000) return { error: '提醒時間已經過了，請改「提醒」或日期' };
-  }
+  const remindAt = remindAtOf(start, $('planRemind').value);
+  if (remindAt != null && remindAt < Date.now() - 60000) return { error: '提醒時間已經過了，請改「提醒」或日期' };
   return { date: { start, ...(end && end !== start ? { end } : {}) }, remindAt };
 }
 

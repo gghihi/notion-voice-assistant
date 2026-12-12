@@ -7,7 +7,8 @@ import { lookupBook, lookupBookUrl, buildBookPage, fetchCover } from './book.js'
 import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
-import { parseWhen, twIso } from './when.js';
+import { parseWhen, twIso, taskDate } from './when.js';
+export { taskDate };
 import { fillGuide, createTasks, aiGoals, aiOutcome, aiPlan, aiTasks } from './guide.js';
 import { aiTask, aiSuggest, aiNotice, aiWriteNote, cleanNoteDraft, aiPickTemplate, aiTranscript } from './ai.js';
 
@@ -20,22 +21,6 @@ function notifyDone(env, ctx, endpoint, message) {
   if (typeof endpoint !== 'string' || !endpoint) return;
   const p = store(env).pushTo(endpoint.slice(0, 1000), { url: '', tag: 'ai-done', ...message }).catch((e) => console.log('notify', e.message));
   if (ctx?.waitUntil) ctx.waitUntil(p);
-}
-// 任務的日期：{ start, end? }，各是「2026-12-09」（整天）或「2026-12-09T15:00」（台灣時間）
-// 回傳 Notion 用的字串、開始的時間戳（整天的用當天早上 9 點），格式不對回 null
-export function taskDate(d) {
-  const re = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/;
-  const m = typeof d?.start === 'string' && d.start.match(re);
-  if (!m) return null;
-  const allDay = !m[4];
-  const ts = (x) => Date.UTC(+x[1], +x[2] - 1, +x[3], allDay ? 9 : +x[4], allDay ? 0 : +x[5]) - 8 * 3600000;
-  const str = (x) => (allDay ? `${x[1]}-${x[2]}-${x[3]}` : `${x[1]}-${x[2]}-${x[3]}T${x[4]}:${x[5]}:00+08:00`);
-  const at = ts(m);
-  if (at < Date.now() - 400 * 86400000 || at > Date.now() + 5 * 365 * 86400000) return null;
-  const out = { start: str(m), at, allDay };
-  const e = typeof d.end === 'string' && d.end.match(re);
-  if (e && !e[4] === allDay && ts(e) > at) out.end = str(e);
-  return out;
 }
 // 整理庫裡找不到這一筆（在 Notion 刪掉了，或存進來超過 7 天）
 const GONE_MSG = '這筆已經不在整理庫了（可能在 Notion 刪掉了，或存進來超過 7 天），請回整理庫重新打開';
@@ -130,7 +115,10 @@ export default {
         const pid = pageIdFromUrl(body?.url);
         const saved = pid && (await store(env).listSaved()).some((x) => x.db === 'projects' && pageIdFromUrl(x.url) === pid);
         if (!saved) return json({ error: '找不到剛存的專案' }, 400, h);
-        return json({ tasks: await createTasks(env, pid, body.tasks) }, 200, h);
+        const made = await createTasks(env, pid, body.tasks);
+        // 有設定提醒的任務：時間到由 APP 推播（整天的任務 event_at 記成當天 00:00）
+        for (const t of made) if (t.remindAt != null) await store(env).addReminder({ title: t.title, remindAt: t.remindAt, eventAt: t.allDay ? t.at - 9 * 3600000 : t.at, pageUrl: t.url });
+        return json({ tasks: made.length }, 200, h);
       }
       if (url.pathname === '/api/guide/ai' && req.method === 'POST') {
         // 引導者模式的 AI：整理目標／成果、起草規劃、列任務（只回草稿，不寫 Notion）

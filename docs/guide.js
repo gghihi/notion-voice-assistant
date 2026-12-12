@@ -168,7 +168,15 @@ const VIEWS = {
     const bar = gEl('div', { className: 'g-row', style: 'flex-wrap:wrap' },
       gBtn('🔄 AI 重新列', () => { if (!G.tasks.length || confirm('會換掉目前的任務清單，確定嗎？')) { G.tasksAsked = false; render(); } }),
       gBtn('📅 重新排日期', () => { gSchedule(); render(); gNote('📅 照準備期 2：執行期 6：結案期 2 重新排好了'); }));
-    box.append(bar);
+    // 一次設定全部任務的提醒（整天的任務用「當天／幾天前」，有時間的任務沒有對應的就用最接近的）
+    const all = gEl('select', { on: { change: () => {
+      if (!all.value) return;
+      const map = { d0: ['d0', 'm0'], d1: ['d1', 'd1'], d2: ['d2', 'd2'], w1: ['w1', 'd2'], none: ['none', 'none'] }[all.value];
+      G.tasks.forEach((t) => { t.remind = t.time ? map[1] : map[0]; });
+      render(); gNote('⏰ 全部任務的提醒都改好了');
+    } } }, gEl('option', { value: '', textContent: '⏰ 全部提醒…' }), ...REMIND_DAY.map(([v, l]) => gEl('option', { value: v, textContent: l })));
+    bar.append(all);
+    box.append(bar, gEl('p', { className: 'hint', textContent: '💡 Notion 的「提醒」程式設定不到，時間到了由這個 APP 推播通知你' }));
     G_STAGES.forEach((stage) => {
       const list = G.tasks.filter((t) => t.stage === stage);
       box.append(gEl('b', { textContent: `${stage}（${list.length}）` }));
@@ -186,7 +194,7 @@ const VIEWS = {
     sec('📦 預期成果', 'outcome', p(G.outcome || '（沒填）'));
     sec('🧭 規劃', 'plan', ...G_PLAN.flatMap(([, keys]) => keys).filter((k) => G.plan[k]).map((k) => p(`${k}：${G.plan[k]}`)), G.plan.strategy?.length ? ul(G.plan.strategy.map((x, i) => `策略 ${i + 1}：${x}`)) : null);
     sec('📎 檔案', 'files', p(`${G.links.filter((x) => x.trim()).length} 個連結、${G.images.length} 張圖片`));
-    if (G.taskMode) sec('☑️ 任務', 'tasks', ul(G.tasks.map((t) => `${t.kind === '關鍵' ? '⭐' : ''}${t.title}（${t.stage}，${t.start || '?'}${t.end && t.end !== t.start ? ' ～ ' + t.end.slice(5) : ''}）`)));
+    if (G.taskMode) sec('☑️ 任務', 'tasks', ul(G.tasks.map((t) => `${t.kind === '關鍵' ? '⭐' : ''}${t.title}（${t.stage}，${t.start || '?'}${t.time && t.at ? ' ' + t.at : ''}${t.end && t.end !== t.start ? ' ～ ' + t.end.slice(5) : ''}）`)));
     else sec('☑️ 任務', 'taskAsk', p('不規劃任務'));
   },
 };
@@ -203,10 +211,28 @@ function gTaskCard(t) {
   const sel = (opts, key) => { const s = gEl('select', { on: { change: () => { t[key] = s.value; render(); } } }, ...opts.map((o) => gEl('option', { value: o, textContent: o, selected: o === t[key] }))); return s; };
   const d1 = gEl('input', { type: 'date', value: t.start || '', on: { input: () => { t.start = d1.value; if (t.end && t.end < t.start) { t.end = t.start; d2.value = t.end; } } } });
   const d2 = gEl('input', { type: 'date', value: t.end || '', on: { input: () => { t.end = d2.value; } } });
+  // 比照 Notion 的日期：可以加上時間、設定提醒（提醒由 APP 推播）
+  const sw = gEl('input', { type: 'checkbox', className: 'sw', checked: !!t.time, on: { change: () => { t.time = sw.checked; if (t.time && !t.at) t.at = '09:00'; render(); } } });
+  const rem = gEl('select', { on: { change: () => { t.remind = rem.value; } } });
+  t.remind = fillRemindSelect(rem, !!t.time, t.remind);
   card.append(gEl('div', { className: 'g-row' }, title, gBtn('✕', () => { G.tasks.splice(G.tasks.indexOf(t), 1); render(); })),
     gEl('div', { className: 'g-row' }, sel(G_STAGES, 'stage'), sel(G_KINDS, 'kind')),
     gEl('div', { className: 'g-row' }, d1, '～', d2));
+  if (t.time) {
+    const t1 = gEl('input', { type: 'time', value: t.at || '09:00', on: { input: () => { t.at = t1.value; } } });
+    const t2 = gEl('input', { type: 'time', value: t.endAt || '', on: { input: () => { t.endAt = t2.value; } } });
+    card.append(gEl('div', { className: 'g-row g-time' }, t1, '～', t2));
+  }
+  card.append(gEl('div', { className: 'g-row g-opt' }, gEl('label', { className: 'g-sw' }, sw, '包含時間'), gEl('label', { className: 'g-sw' }, '⏰', rem)));
   return card;
+}
+// 送給後端的日期：{ start, end, remindAt }（提醒時間已經過了就不提醒）
+function gTaskDate(t) {
+  const start = t.start ? (t.time && t.at ? `${t.start}T${t.at}` : t.start) : '';
+  const endDay = t.end || (t.time && t.endAt ? t.start : '');
+  const end = endDay ? (t.time && t.at ? `${endDay}T${t.endAt || t.at}` : endDay) : '';
+  const at = remindAtOf(start, t.remind || (t.time ? 'm0' : 'd0'));
+  return { start, end: end && end > start ? end : '', remindAt: at != null && at > Date.now() ? at : null };
 }
 
 // ---------- 復原／重做：每次改動記一份快照（填的內容＋在第幾步） ----------
@@ -284,11 +310,12 @@ $('gNext').onclick = async () => {
       links: G.links.map((x) => x.trim()).filter(Boolean), images,
     });
     if (!r) return;
-    const tasks = G.taskMode ? G.tasks.map(({ title, stage, kind, start, end }) => ({ title: title.trim(), stage, kind, start, end })) : [];
+    const tasks = G.taskMode ? G.tasks.map((t) => ({ title: t.title.trim(), stage: t.stage, kind: t.kind, ...gTaskDate(t) })) : [];
+    const reminds = tasks.filter((t) => t.remindAt != null).length;
     G = null; gStep = 0; closeGuide();
     if (tasks.length) { // 專案存好了，再存任務（分開送，一次請求能呼叫 Notion 的次數有限）
       msg(`✅ 專案存好了，正在存 ${tasks.length} 個任務…`);
-      try { const t = await api('/api/guide/tasks', { url: r.url, tasks }); msg(`✅ 已存到「專案庫」，還有 ${t.tasks} 個任務` + (r.goalError ? `；目標沒寫進目標完成庫：${r.goalError}` : '')); }
+      try { const t = await api('/api/guide/tasks', { url: r.url, tasks }); msg(`✅ 已存到「專案庫」，還有 ${t.tasks} 個任務` + (reminds ? `（${reminds} 個時間到會推播提醒）` : '') + (r.goalError ? `；目標沒寫進目標完成庫：${r.goalError}` : '')); }
       catch (e) { msg('專案存好了，但任務沒存成功：' + e.message + '（可以到任務庫手動新增）'); }
     }
     if (typeof celebrate === 'function') celebrate();

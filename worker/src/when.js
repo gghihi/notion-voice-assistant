@@ -79,3 +79,20 @@ function clean(s) {
 export function twIso(ts) {
   return new Date(ts + TZ).toISOString().slice(0, 19) + '+08:00';
 }
+
+// 任務的日期：{ start, end? }，各是「2026-12-09」（整天）或「2026-12-09T15:00」（台灣時間）
+// 回傳 Notion 用的字串、開始的時間戳（整天的用當天早上 9 點），格式不對回 null
+export function taskDate(d, now = Date.now()) {
+  const re = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/;
+  const m = typeof d?.start === 'string' && d.start.match(re);
+  if (!m) return null;
+  const allDay = !m[4];
+  const ts = (x) => Date.UTC(+x[1], +x[2] - 1, +x[3], allDay ? 9 : +x[4], allDay ? 0 : +x[5]) - 8 * 3600000;
+  const str = (x) => (allDay ? `${x[1]}-${x[2]}-${x[3]}` : `${x[1]}-${x[2]}-${x[3]}T${x[4]}:${x[5]}:00+08:00`);
+  const at = ts(m);
+  if (at < now - 400 * 86400000 || at > now + 5 * 365 * 86400000) return null;
+  const out = { start: str(m), at, allDay };
+  const e = typeof d.end === 'string' && d.end.match(re);
+  if (e && !e[4] === allDay && ts(e) > at) out.end = str(e);
+  return out;
+}
