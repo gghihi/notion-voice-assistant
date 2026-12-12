@@ -505,13 +505,14 @@ function busyEnd(ok, text, quiet = false) {
   if (busyDepth > 0) return; // 一鍵整理的中間步驟：等最後一步再提醒
   clearInterval(busyTick); $('aiBusy').hidden = true; busyCtl = null;
   if (busyStopped) return; // 使用者按了停止：已經說明過了
-  if (quiet) { // 很快的小事：在畫面上就只收起橫幅；切到別的 APP 時還是要跳通知（後端不會推這種的）
-    if (ok && document.visibilityState !== 'visible') localNotify(busyTitleDone(), true);
+  if (quiet) { // 很快的小事：不放彩帶，但一樣跳通知（後端不會推這種的，由 APP 自己跳）
+    if (ok) localNotify(busyTitleDone(), true); // 不管 APP 有沒有開著都跳通知
     return;
   }
   if (!ok) { Sound.play('error'); return; }
+  localNotify(text); // 有開推播的手機由後端推（不管 APP 開著沒）；沒開的由 APP 自己跳
   if (document.visibilityState === 'visible') aiDoneCheer(text);
-  else { busyPending = text; localNotify(text); } // 回到 APP 時再放彩帶
+  else busyPending = text; // 回到 APP 時再放彩帶
 }
 function aiDoneCheer(text) {
   Sound.play('success'); try { navigator.vibrate?.([120, 60, 120]); } catch {}

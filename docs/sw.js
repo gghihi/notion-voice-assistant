@@ -1,5 +1,5 @@
 // 讓 APP 可以加入主畫面。不快取任何資料，只快取畫面檔案。
-const VERSION = 91;
+const VERSION = 92;
 const CACHE = 'shell-v' + VERSION;
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'fields.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'logo.png', 'theme.js', 'sound.js', 'guide.js'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
@@ -11,16 +11,11 @@ self.addEventListener('fetch', (e) => {
 });
 
 // 收到推播 → 顯示通知（APP 沒開也會顯示）
-// 「AI 做完了」的通知：只有使用者「正盯著 APP 操作」（視窗有焦點）才不跳；
-// 拉下通知欄、鎖螢幕、切到別的 APP 都會跳（快顯視窗＋鎖定畫面＋未讀標記）
+// 「AI 做完了」的通知：不管 APP 有沒有開著，一律跳（快顯視窗＋鎖定畫面＋未讀標記）
 self.addEventListener('push', (e) => {
   let m = {};
   try { m = e.data ? e.data.json() : {}; } catch {}
   e.waitUntil((async () => {
-    if (String(m.tag || '').startsWith('ai-')) {
-      const wins = await clients.matchAll({ type: 'window', includeUncontrolled: true });
-      if (wins.some((w) => w.focused && w.visibilityState === 'visible')) return;
-    }
     await self.registration.showNotification(m.title || 'Notion 請助手🫰', {
       body: m.body || '', tag: m.tag, data: { url: m.url || '' },
       icon: 'icon-192.png', badge: 'icon-192.png',
