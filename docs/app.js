@@ -552,7 +552,7 @@ async function genTranscript(it, notify = false) {
   renderTranscript(); $('trBox').open = true;
   busyStart('📜 AI 正在聽寫逐字稿', '把影片說的話一句一句寫下來（長影片約 2～4 分鐘）');
   try {
-    const { lines } = await api('/api/organize/transcript', { id: it.id, notify: notify ? await pushEndpoint() : undefined });
+    const { lines } = await apiJob('/api/organize/transcript', { id: it.id, notify: notify ? await pushEndpoint() : undefined });
     if (noteItem !== it) return false;
     trLines = lines; keepTranscript(vid, lines);
     $('trStatus').textContent = '';
@@ -829,7 +829,7 @@ async function runAi(only) {
   let k = 0; $('aiStatus').textContent = '✨ ' + dots[0] + '…' + (transcript ? '' : '（長影片最多約 1～2 分鐘）');
   const timer = setInterval(() => { k = Math.min(k + 1, dots.length - 1); $('aiStatus').textContent = '✨ ' + dots[k] + '…'; if (own) busyStep('✨ ' + dots[k] + '…'); }, 9000);
   try {
-    const { draft } = await api('/api/organize/ai', { id: it.id, hint: $('aiHint').value.trim(), notes: sectionNotes, only, transcript, notify: await pushEndpoint() });
+    const { draft } = await apiJob('/api/organize/ai', { id: it.id, hint: $('aiHint').value.trim(), notes: sectionNotes, only, transcript, notify: await pushEndpoint() });
     if (noteItem !== it) return;
     // 把 AI 草稿加進筆記本（加在原本內容後面，不蓋掉你寫的），再切回手動模式
     const sec = {};
@@ -1235,10 +1235,10 @@ document.body.dataset.tab = 'plan'; // 一打開就是任務庫
 function getToken() { try { return localStorage.getItem('token'); } catch { return null; } }
 function setToken(t) { try { t ? localStorage.setItem('token', t) : localStorage.removeItem('token'); } catch {} }
 
-async function api(path, body) {
+async function api(path, body, noStop = false) {
   let res;
   try { res = await fetch(API + path, {
-    signal: busyCtl && path !== '/api/upload' ? busyCtl.signal : undefined, // AI 橫幅開著時，按停止可以中斷
+    signal: busyCtl && !noStop && path !== '/api/upload' ? busyCtl.signal : undefined, // AI 橫幅開著時，按停止可以中斷
     method: body ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (getToken() || '') },
     body: body ? JSON.stringify(body) : undefined,
@@ -1249,10 +1249,51 @@ async function api(path, body) {
   return data;
 }
 
+// 要很久的 AI（寫筆記、逐字稿）：請後端在背景做，APP 每隔幾秒問一次好了沒。
+// 手機鎖螢幕、切到別的 APP 都沒關係，後端做完會推播；回到 APP 會馬上再問一次。
+let jobWake = null;
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') jobWake?.(); });
+async function apiJob(path, body) {
+  const ctl = busyCtl;
+  const r = await api(path, { ...body, bg: true });
+  if (!r.job) return r; // 後端還沒更新：直接就是結果
+  let fails = 0;
+  for (;;) {
+    await new Promise((res) => {
+      const t = setTimeout(res, 3000);
+      jobWake = () => { clearTimeout(t); res(); };
+      ctl?.signal.addEventListener('abort', jobWake, { once: true });
+    });
+    jobWake = null;
+    if (ctl?.signal.aborted) { api('/api/job/cancel', { id: r.job }, true).catch(() => {}); const err = new Error('已停止'); err.stopped = true; throw err; }
+    let j;
+    try { j = await api('/api/job', { id: r.job }, true); fails = 0; }
+    catch (e) { if (++fails > 20) throw e; continue; } // 剛回到 APP 時網路可能還沒接上，多試幾次
+    if (j.status === 'done') return j.result;
+    if (j.status === 'error') throw new Error(j.error || 'AI 沒有完成');
+    if (j.status === 'cancelled' || j.status === 'missing') throw new Error('這次 AI 工作已經不見了，請再試一次');
+  }
+}
+
+// 已經允許通知的手機：每次打開 APP 都重新跟後端登記一次推播地址（避免地址換了、後端沒有，導致收不到）
+async function syncPush() {
+  try {
+    if (!getToken() || !('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { key } = await api('/api/vapid');
+      if (!key) return;
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+    }
+    await api('/api/push/subscribe', sub.toJSON(), true);
+  } catch (e) { console.log('push sync', e.message); }
+}
+
 function show() {
   const logged = !!getToken();
   $('boardBtn').hidden = !logged;
-  if (logged) loadBoard();
+  if (logged) { loadBoard(); syncPush(); }
   $('login').hidden = logged;
   $('app').hidden = !logged;
 }
@@ -1374,6 +1415,51 @@ document.querySelectorAll('.mic').forEach((btn) => bindMic(btn));
 const pad = (n) => String(n).padStart(2, '0');
 function toLocalInput(ts) { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 
+// 任務的日期，比照 Notion：開始／結束日期、包含時間、提醒（提醒由 APP 推播，Notion 的提醒程式設定不到）
+const REMIND_DAY = [['none', '無'], ['d0', '活動當天（上午 9:00）'], ['d1', '1 天前（上午 9:00）'], ['d2', '2 天前（上午 9:00）'], ['w1', '1 週前（上午 9:00）']];
+const REMIND_TIME = [['none', '無'], ['m0', '活動開始時'], ['m5', '5 分鐘前'], ['m10', '10 分鐘前'], ['m15', '15 分鐘前'], ['m30', '30 分鐘前'], ['m60', '1 小時前'], ['m120', '2 小時前'], ['d1', '1 天前'], ['d2', '2 天前']];
+function setPlanRemindOptions(keep) {
+  const time = $('planHasTime').checked;
+  const opts = time ? REMIND_TIME : REMIND_DAY;
+  const sel = $('planRemind'), old = keep ? sel.value : null;
+  sel.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+  sel.value = opts.some(([v]) => v === old) ? old : (time ? 'm0' : 'd0');
+}
+function setPlanTime(on) {
+  $('planHasTime').checked = on;
+  document.querySelector('.datebox').classList.toggle('timed', on); // 含時間時開始／結束上下排，才放得下
+  for (const id of ['planStart', 'planEnd']) {
+    const el = $(id), v = el.value;
+    el.type = on ? 'datetime-local' : 'date';
+    el.value = !v ? '' : on ? (v.length === 10 ? v + 'T09:00' : v) : v.slice(0, 10);
+  }
+  setPlanRemindOptions(true);
+}
+function setPlanEnd(on) {
+  $('planHasEnd').checked = on; $('planEndWrap').hidden = !on;
+  if (on && !$('planEnd').value && $('planStart').value) $('planEnd').value = $('planStart').value;
+}
+$('planHasTime').onchange = () => setPlanTime($('planHasTime').checked);
+$('planHasEnd').onchange = () => setPlanEnd($('planHasEnd').checked);
+$('planStart').onchange = () => { if ($('planHasEnd').checked && $('planEnd').value && $('planEnd').value < $('planStart').value) $('planEnd').value = $('planStart').value; };
+setPlanTime(false);
+// 把畫面上的日期變成要送給後端的資料：{ date:{start,end}, remindAt }
+function planDate() {
+  const start = $('planStart').value, time = $('planHasTime').checked;
+  if (!start) return { error: '請選擇日期' };
+  const end = $('planHasEnd').checked ? $('planEnd').value : '';
+  if (end && end < start) return { error: '結束日期不能比開始早' };
+  const startTs = new Date(time ? start : start + 'T09:00').getTime(); // 整天的任務，提醒以上午 9 點算
+  const r = $('planRemind').value;
+  let remindAt = null;
+  if (r !== 'none') {
+    const n = Number(r.slice(1));
+    remindAt = r[0] === 'm' ? startTs - n * 60000 : startTs - n * (r[0] === 'w' ? 7 : 1) * 86400000;
+    if (remindAt < Date.now() - 60000) return { error: '提醒時間已經過了，請改「提醒」或日期' };
+  }
+  return { date: { start, ...(end && end !== start ? { end } : {}) }, remindAt };
+}
+
 $('parseBtn').onclick = async () => {
   const text = $('planText').value.trim();
   if (!text) return msg('先說或打一句任務吧');
@@ -1388,26 +1474,28 @@ $('parseBtn').onclick = async () => {
       await pick;
     } finally { if (aiEnabled()) busyEnd(true, '', true); }
     $('planTitle').value = r.title;
-    $('planAt').value = r.at ? toLocalInput(r.at) : '';
+    setPlanEnd(false);
+    if (r.at) { setPlanTime(true); $('planStart').value = toLocalInput(r.at); }
+    else { setPlanTime(false); $('planStart').value = ''; }
+    setPlanRemindOptions(false);
     $('planForm').hidden = false;
     panel('tasks'); await loadTemplates('tasks'); if (!tplContent.tasks) loadTplContent('tasks');
     if (r.props && Object.keys(r.props).length) await applyAi('tasks', r.props);
     aiNote('tasks', !aiEnabled() ? '' : r.notice ? '🤖 ' + r.notice : r.ai ? '✨ AI 幫你看懂了：' + ['要做什麼', r.at && '時間', ...Object.keys(r.props || {})].filter(Boolean).join('、') + '（都可以改）' : '', r.notice ? 'warn' : 'ok');
-    msg(r.at ? '選好欄位後按「確認送出」' : '沒聽出時間，請在「時間」欄自己選');
+    msg(r.at ? '選好欄位後按「確認送出」' : '沒聽出日期，請在「開始」自己選');
   } catch (e) { msg(e.message); }
 };
 
 $('planSaveBtn').onclick = async () => {
-  const at = $('planAt').value ? new Date($('planAt').value).getTime() : NaN;
-  if (!Number.isFinite(at)) return msg('請選擇時間');
-  const before = Number($('planBefore').value);
+  const d = planDate();
+  if (d.error) return msg(d.error);
   $('planSaveBtn').disabled = true; msg(tplWait('tasks'));
   try {
     const content = await collectTplContent('tasks');
-    const r = await api('/api/schedule', { content, title: $('planTitle').value, at, remind: before >= 0, remindBefore: Math.max(before, 0), props: panel('tasks').collect(), templateId: $('tpl-tasks').value });
+    const r = await api('/api/schedule', { content, title: $('planTitle').value, date: d.date, remindAt: d.remindAt, props: panel('tasks').collect(), templateId: $('tpl-tasks').value });
     tplManual.tasks = false; aiTag('tasks', false); lastAi.tasks = {}; panel('tasks').reset(); loadTplContent('tasks');
     $('planText').value = ''; $('planForm').hidden = true;
-    msg('✅ 已存到「任務庫」' + (before >= 0 ? '，時間到會通知你' : ''));
+    msg('✅ 已存到「任務庫」' + (d.remindAt != null ? '，時間到會推播通知你' + (await pushEndpoint() ? '' : '（⚠️ 這支手機還沒開通知，請到設定按「開啟提醒通知」）') : ''));
     askOpen(r.url, '任務庫');
   } catch (e) { msg(e.message); }
   finally { $('planSaveBtn').disabled = false; }

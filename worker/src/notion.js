@@ -68,12 +68,12 @@ export async function createNote(env, text, extra = {}, templateId, title, skipB
 }
 
 // 日程 → 所有任務清單
-export async function createTask(env, title, startIso, extra = {}, templateId) {
+export async function createTask(env, title, date, extra = {}, templateId) {
   const body = {
     parent: { type: 'data_source_id', data_source_id: env.TASKS_DS },
     properties: {
       任務內容: { title: [{ type: 'text', text: { content: title.slice(0, 200) } }] },
-      日期: { date: { start: startIso } },
+      日期: { date: typeof date === 'string' ? { start: date } : date },
       已完成: { checkbox: false },
       ...extra,
     },

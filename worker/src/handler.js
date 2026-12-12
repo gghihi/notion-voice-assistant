@@ -21,6 +21,22 @@ function notifyDone(env, ctx, endpoint, message) {
   const p = store(env).pushTo(endpoint.slice(0, 1000), { url: '', tag: 'ai-done', ...message }).catch((e) => console.log('notify', e.message));
   if (ctx?.waitUntil) ctx.waitUntil(p);
 }
+// 任務的日期：{ start, end? }，各是「2026-12-09」（整天）或「2026-12-09T15:00」（台灣時間）
+// 回傳 Notion 用的字串、開始的時間戳（整天的用當天早上 9 點），格式不對回 null
+export function taskDate(d) {
+  const re = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/;
+  const m = typeof d?.start === 'string' && d.start.match(re);
+  if (!m) return null;
+  const allDay = !m[4];
+  const ts = (x) => Date.UTC(+x[1], +x[2] - 1, +x[3], allDay ? 9 : +x[4], allDay ? 0 : +x[5]) - 8 * 3600000;
+  const str = (x) => (allDay ? `${x[1]}-${x[2]}-${x[3]}` : `${x[1]}-${x[2]}-${x[3]}T${x[4]}:${x[5]}:00+08:00`);
+  const at = ts(m);
+  if (at < Date.now() - 400 * 86400000 || at > Date.now() + 5 * 365 * 86400000) return null;
+  const out = { start: str(m), at, allDay };
+  const e = typeof d.end === 'string' && d.end.match(re);
+  if (e && !e[4] === allDay && ts(e) > at) out.end = str(e);
+  return out;
+}
 // 整理庫裡找不到這一筆（在 Notion 刪掉了，或存進來超過 7 天）
 const GONE_MSG = '這筆已經不在整理庫了（可能在 Notion 刪掉了，或存進來超過 7 天），請回整理庫重新打開';
 
@@ -202,14 +218,25 @@ export default {
         if (!sections.length) return json({ error: '找不到這一段' }, 400, h);
         let caption = null;
         if (video && video.platform !== 'YouTube') { try { caption = (await fetchInfo(video)).caption; } catch {} }
+        const args = { title: item.title, video, caption, sections, hint: body.hint, transcript: video?.platform === 'YouTube' ? body.transcript : null };
+        if (body.bg) return json({ job: await store(env).startJob({ kind: 'note', args, notify: body.notify, title: item.title }) }, 200, h); // 交給後端背景做，做完推播
         try {
-          const raw = await aiWriteNote(env, { title: item.title, video, caption, sections, hint: body.hint, transcript: video?.platform === 'YouTube' ? body.transcript : null });
+          const raw = await aiWriteNote(env, args);
           notifyDone(env, ctx, body.notify, { title: '✨ AI 整理好了', body: `「${String(item.title).slice(0, 30)}」的筆記草稿寫好了，回來看看、存起來吧` });
           return json({ draft: cleanNoteDraft(raw, sections) }, 200, h);
         } catch (e) {
           if (e.kind) return json({ error: aiNotice(e) || 'AI 小幫手已關閉' }, 503, h);
           throw e;
         }
+      }
+      if (url.pathname === '/api/job' && req.method === 'POST') {
+        // 問背景 AI 工作做好了沒
+        const body = await readJson(req);
+        return json(await store(env).getJob(body?.id), 200, h);
+      }
+      if (url.pathname === '/api/job/cancel' && req.method === 'POST') {
+        await store(env).cancelJob((await readJson(req))?.id);
+        return json({ ok: true }, 200, h);
       }
       if (url.pathname === '/api/organize/transcript' && req.method === 'POST') {
         // 逐字稿：只回給 APP 寫筆記時參考，不存進 Notion（目前只支援 YouTube）
@@ -221,6 +248,7 @@ export default {
         const link = page?.properties?.['相關連結']?.url;
         const video = link ? await resolveShare(detect(link)) : null;
         if (video?.platform !== 'YouTube') return json({ error: '目前只有 YouTube 影片可以產生逐字稿' }, 400, h);
+        if (body.bg) return json({ job: await store(env).startJob({ kind: 'transcript', args: { video }, notify: body.notify, title: item.title }) }, 200, h);
         try {
           const lines = await aiTranscript(env, video);
           if (!lines.length) return json({ error: 'AI 沒聽出內容，可以等一下再試' }, 503, h);
@@ -414,15 +442,18 @@ export default {
       if (url.pathname === '/api/schedule' && req.method === 'POST') {
         const body = await readJson(req);
         const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 200) : '';
-        const at = Number(body?.at);
-        const before = Math.min(Math.max(Number(body?.remindBefore) || 0, 0), 1440);
         if (!title) return json({ error: '請填寫要做什麼' }, 400, h);
-        if (!Number.isFinite(at) || at < Date.now() - 60000 || at > Date.now() + 5 * 365 * 86400000) return json({ error: '時間不正確' }, 400, h);
+        // 日期：和 Notion 一樣可以有結束日期、可以只有日期不含時間
+        const date = taskDate(body?.date) || (Number.isFinite(Number(body?.at)) ? { start: twIso(Number(body.at)), at: Number(body.at), allDay: false } : null);
+        if (!date) return json({ error: '日期不正確' }, 400, h);
+        // 提醒：APP 算好的時間（Notion 的「提醒」設定程式改不到，所以由 APP 推播代替）
+        const remindAt = body?.remindAt != null ? Number(body.remindAt) : (body?.remind !== false && body?.at ? date.at - Math.min(Math.max(Number(body?.remindBefore) || 0, 0), 1440) * 60000 : null);
+        if (remindAt != null && (!Number.isFinite(remindAt) || remindAt < Date.now() - 60000 || remindAt > Date.now() + 5 * 365 * 86400000)) return json({ error: '提醒時間已經過了，請改一下提醒或日期' }, 400, h);
         const tpl = await checkTemplate(env, 'tasks', body.templateId);
         if (tpl === false) return json({ error: '找不到這個範本，請重新整理' }, 400, h);
-        const page = await createTask(env, title, twIso(at), toNotionProps('tasks', body.props), tpl);
+        const page = await createTask(env, title, { start: date.start, ...(date.end ? { end: date.end } : {}) }, toNotionProps('tasks', body.props), tpl);
         if (tpl && Array.isArray(body.content)) { try { await fillTemplate(env, pageIdFromUrl(page.url), body.content); } catch (e) { console.log('fill', e.message); } }
-        if (body?.remind !== false) await store(env).addReminder({ title, remindAt: at - before * 60000, eventAt: at, pageUrl: page.url });
+        if (remindAt != null) await store(env).addReminder({ title, remindAt, eventAt: date.allDay ? date.at - 9 * 3600000 : date.at, pageUrl: page.url });
         await remember(env, 'tasks', title, page.url);
         return json(page, 200, h);
       }

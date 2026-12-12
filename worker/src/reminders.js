@@ -41,6 +41,16 @@ function hhmm(ts) {
   return String(t.getUTCHours()).padStart(2, '0') + ':' + String(t.getUTCMinutes()).padStart(2, '0');
 }
 
+// 提醒內容的時間：整天的任務（記成當天 00:00）顯示日期，其他顯示幾點
+export function whenText(eventAt, now = Date.now()) {
+  const t = new Date(eventAt + 8 * 3600000);
+  const day = (t.getUTCMonth() + 1) + '/' + t.getUTCDate();
+  const today = new Date(now + 8 * 3600000);
+  const sameDay = t.getUTCFullYear() === today.getUTCFullYear() && t.getUTCMonth() === today.getUTCMonth() && t.getUTCDate() === today.getUTCDate();
+  if (hhmm(eventAt) === '00:00') return (sameDay ? '今天' : day) + ' 的任務';
+  return (sameDay ? '' : day + ' ') + hhmm(eventAt) + ' 的行程';
+}
+
 // 每分鐘由 Cloudflare 叫一次：把到時間的提醒送出去
 export async function runDueReminders(env, now = Date.now()) {
   const { results } = await env.DB.prepare('SELECT id, title, event_at, page_url FROM reminders WHERE sent = 0 AND remind_at <= ? ORDER BY remind_at LIMIT 20').bind(now).all();
@@ -48,7 +58,7 @@ export async function runDueReminders(env, now = Date.now()) {
     // 先標記已送，避免下一分鐘重複發
     const { meta } = await env.DB.prepare('UPDATE reminders SET sent = 1 WHERE id = ? AND sent = 0').bind(r.id).run();
     if (!meta.changes) continue;
-    await pushAll(env, { title: '⏰ ' + r.title, body: hhmm(r.event_at) + ' 的行程', url: r.page_url || '', tag: 'reminder-' + r.id });
+    await pushAll(env, { title: '⏰ ' + r.title, body: whenText(r.event_at, now), url: r.page_url || '', tag: 'reminder-' + r.id });
   }
   // 清掉 30 天前送過的紀錄
   await env.DB.prepare('DELETE FROM reminders WHERE sent = 1 AND remind_at < ?').bind(now - 30 * 86400000).run();

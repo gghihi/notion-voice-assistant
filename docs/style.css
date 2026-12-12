@@ -476,3 +476,18 @@ body[data-tab="video"] #videoThumb.book { aspect-ratio:auto; max-height:320px; o
 .ai-busy-side { display:grid; gap:6px; justify-items:center; }
 .ai-busy-stop { border:2px solid var(--ink); border-radius:999px; padding:4px 12px; background:#fff; color:#111; font-weight:800; font-size:14px; box-shadow:2px 2px 0 #111; cursor:pointer; }
 .ai-busy-stop:active { transform:translate(2px,2px); box-shadow:none; }
+
+/* ===== 任務的日期（比照 Notion：開始／結束、包含時間、提醒） ===== */
+.datebox { display:grid; gap:0; border:2px solid var(--ink); border-radius:14px; overflow:hidden; background:var(--paper); }
+.datebox .date-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:12px; border-bottom:1.5px dashed var(--ink); }
+.datebox .date-row label { display:grid; gap:4px; font-size:13px; color:var(--text-2); font-weight:700; }
+.datebox .date-row label:only-child, .datebox .date-row label:first-child:nth-last-child(2):has(+ label[hidden]) { grid-column:1 / -1; }
+.datebox .date-row input { padding:8px 8px; font-size:15px; min-width:0; }
+.datebox .sw-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 14px; border-bottom:1.5px solid color-mix(in srgb, var(--ink) 15%, transparent); font-size:15px; font-weight:700; color:var(--text); }
+.datebox .sw-row select { width:auto; max-width:60%; padding:6px 10px; }
+.datebox .hint { margin:0; padding:8px 14px 10px; }
+input.sw { appearance:none; -webkit-appearance:none; width:50px; height:30px; flex:none; padding:0; border-radius:99px; background:color-mix(in srgb, var(--ink) 25%, var(--paper)); position:relative; cursor:pointer; box-shadow:none !important; }
+input.sw::after { content:""; position:absolute; top:2px; left:2px; width:22px; height:22px; border-radius:50%; background:#fff; border:2px solid var(--ink); transition:left .18s; }
+input.sw:checked { background:var(--accent); }
+input.sw:checked::after { left:22px; }
+.datebox.timed .date-row { grid-template-columns:1fr; }

@@ -70,17 +70,16 @@
       <div id="planForm" class="card" hidden>
         <p class="ai-note" id="ai-tasks" hidden></p>
         <label>要做什麼<input id="planTitle"></label>
-        <label>時間<input id="planAt" type="datetime-local"></label>
-        <label>提醒
-          <select id="planBefore">
-            <option value="0">準時提醒</option>
-            <option value="5">提前 5 分鐘</option>
-            <option value="15">提前 15 分鐘</option>
-            <option value="30">提前 30 分鐘</option>
-            <option value="60">提前 1 小時</option>
-            <option value="-1">不用提醒</option>
-          </select>
-        </label>
+        <div class="datebox">
+          <div class="date-row">
+            <label>開始<input id="planStart" type="date"></label>
+            <label id="planEndWrap" hidden>結束<input id="planEnd" type="date"></label>
+          </div>
+          <label class="sw-row"><span>結束日期</span><input type="checkbox" id="planHasEnd" class="sw"></label>
+          <label class="sw-row"><span>包含時間</span><input type="checkbox" id="planHasTime" class="sw"></label>
+          <label class="sw-row"><span>提醒</span><select id="planRemind"></select></label>
+          <p class="small hint">💡 Notion 的「提醒」設定程式改不到，所以由這個 APP 準時推播通知你</p>
+        </div>
         <div class="fields" id="fields-tasks"></div>
         <div class="tpl-content" id="tplc-tasks" hidden></div>
         <button id="planSaveBtn">確認送出</button>
