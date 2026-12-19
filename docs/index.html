@@ -56,7 +56,7 @@
         <div class="fields" id="fields-projects"></div>
         <div class="tpl-content" id="tplc-projects" hidden></div>
         <label class="guide-switch"><input type="checkbox" id="guideOn"> 🧭 開啟引導者模式<span>一步一步問你時間、目標、成果，AI 幫你規劃內容和任務（構想期會直接存）</span></label>
-        <button id="saveBtn">確認送出</button>
+        <div class="save-row"><button id="cancelProj" class="ghost" type="button">取消</button><button id="saveBtn">確認送出</button></div>
       </div>
     </div>
 
@@ -82,7 +82,7 @@
         </div>
         <div class="fields" id="fields-tasks"></div>
         <div class="tpl-content" id="tplc-tasks" hidden></div>
-        <button id="planSaveBtn">確認送出</button>
+        <div class="save-row"><button id="cancelPlan" class="ghost" type="button">取消</button><button id="planSaveBtn">確認送出</button></div>
       </div>
     </div>
 
@@ -99,7 +99,7 @@
         <label>標題<input id="videoTitle"></label>
         <p class="small" id="videoMeta"></p>
         <div class="fields" id="fields-knowledge"></div>
-        <button id="videoSaveBtn">確認送出</button>
+        <div class="save-row"><button id="cancelVideo" class="ghost" type="button">取消</button><button id="videoSaveBtn">確認送出</button></div>
       </div>
     </div>
 

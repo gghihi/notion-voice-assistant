@@ -1404,6 +1404,22 @@ async function saveProject(guide) {
   askOpen(r.url, '專案庫');
   return r;
 }
+// 取消：關掉確認卡、回到輸入那一步（打的字留著，可以改了再按下一步）
+$('cancelProj').onclick = () => {
+  if ($('saveBtn').disabled) return msg('存檔中，等一下再取消');
+  $('noteForm').hidden = true; tplManual.projects = false; aiTag('projects', false); lastAi.projects = {}; panels.projects?.reset(); loadTplContent('projects');
+  projectStage = ''; $('guideOn').checked = false; aiNote('projects', ''); msg('已取消，還沒存進 Notion');
+};
+$('cancelPlan').onclick = () => {
+  if ($('planSaveBtn').disabled) return msg('存檔中，等一下再取消');
+  $('planForm').hidden = true; tplManual.tasks = false; aiTag('tasks', false); lastAi.tasks = {}; panel('tasks').reset(); loadTplContent('tasks'); aiNote('tasks', ''); msg('已取消，還沒存進 Notion');
+};
+$('cancelVideo').onclick = () => {
+  if ($('videoSaveBtn').disabled) return msg('存檔中，等一下再取消');
+  if (previewing) return msg('還在讀取中，等一下再取消');
+  if (curDraft >= 0) return closeDraft(curDraft); // 會先問一次，因為還沒存的內容會被清掉
+  $('videoForm').hidden = true; loadedUrl = ''; videoAuto = null; lastAi.knowledge = {};
+};
 $('saveBtn').onclick = async () => {
   if (!$('text').value.trim()) return msg('先寫點東西吧');
   // 引導者模式：構想期不用規劃，直接存

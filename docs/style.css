@@ -511,3 +511,8 @@ input.sw:checked::after { left:22px; }
 
 /* 整理庫：專案狀態下拉 */
 .org-stage { width:100%; padding:6px 8px; font-size:13px; font-weight:700; border:2px solid var(--ink); border-radius:10px; background:var(--soft); color:var(--text); }
+
+/* 確認卡底部：取消＋確認送出 */
+.save-row { display:flex; gap:10px; align-items:stretch; }
+.save-row #cancelProj, .save-row #cancelPlan, .save-row #cancelVideo { flex:0 0 auto; width:auto; padding-left:18px; padding-right:18px; }
+.save-row #saveBtn, .save-row #planSaveBtn, .save-row #videoSaveBtn { flex:1 1 auto; min-width:0; }
