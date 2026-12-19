@@ -92,14 +92,16 @@ function askOpen(url, where) {
   setTimeout(() => {
     $('askText').textContent = `已經放進「${where}」了，要打開 Notion 看看嗎？`;
     $('askYes').href = url;
-    $('askOrg').hidden = where !== '知識庫'; // 知識庫的東西可以直接去整理庫寫筆記
-    $('askOrg').onclick = () => goOrganize(url);
+    const kind = { 知識庫: 'knowledge', 專案庫: 'project', 任務庫: 'task' }[where];
+    $('askOrg').hidden = !kind; // 知識庫、專案庫、任務庫的東西都可以直接去整理庫寫筆記
+    $('askOrg').onclick = () => goOrganize(url, kind);
     $('ask').hidden = false; $('askBg').hidden = false;
   }, 900);
 }
 // 存好後直接到整理庫，打開這一筆的「寫筆記」
-async function goOrganize(url) {
+async function goOrganize(url, kind = 'knowledge') {
   closeAsk(); Sound.play('tap');
+  if (kind !== orgKind) { orgKind = kind; orgItems = []; try { localStorage.setItem('orgKind', kind); } catch {} } // 先切到那一種，再切到整理庫讀取
   document.querySelector('.tab[data-tab="org"]')?.click(); // 切到整理庫（會重新讀一次）
   await orgLoading;
   const pid = (u) => (String(u || '').match(/([0-9a-f]{32})/i) || [])[1]?.toLowerCase();
@@ -115,6 +117,13 @@ $('askYes').onclick = () => { Sound.play('tap'); setTimeout(closeAsk, 300); };
 const ORG_GROUPS = [['todo', '🔴 還沒整理'], ['doing', '🟡 整理中'], ['done', '🟢 已完成']];
 const ORG_LABEL = { todo: '還沒整理', doing: '整理中', done: '完成' };
 let orgItems = [];
+let orgKind = (() => { try { const k = localStorage.getItem('orgKind'); return ['knowledge', 'project', 'task'].includes(k) ? k : 'knowledge'; } catch { return 'knowledge'; } })();
+const ORG_KIND = {
+  knowledge: { icon: '📚', where: '知識庫', empty: '最近 7 天還沒存知識～去知識庫存一筆吧 📚', hint: '最近 7 天存進知識庫的內容。🔴 還沒整理＝還沒在 APP 寫過筆記；🟡 整理中＝寫過筆記並存起來（或手動按整理中）；🟢 已完成＝打勾 Done、觀看性質是完成，或按「存起來並完成」。' },
+  project: { icon: '📁', where: '專案庫', empty: '最近 7 天還沒存專案～去專案庫存一個吧 📁', hint: '最近 7 天存進專案庫的專案。🔴 還沒整理＝還沒補內容；🟡 整理中＝在 APP 補過內容（或手動按整理中）；🟢 已完成＝你按了完成。「專案狀態」可以直接在這裡改，旁邊顯示底下任務完成幾個（引導者模式建的任務算在專案裡，不會單獨出現在任務）。' },
+  task: { icon: '✅', where: '任務庫', empty: '最近 7 天還沒存任務～去任務庫存一個吧 ✅', hint: '最近 7 天存進任務庫的任務（引導者模式一次建的任務不放在這裡，進度看專案）。🔴 還沒整理＝還沒補內容；🟡 整理中＝補過內容或手動按整理中；🟢 已完成＝Notion 的「已完成」打勾，這裡按完成也會幫你勾。' },
+};
+let projectStages = null; // 專案狀態的選項（照 Notion，第一次用到才讀）
 let orgLoading = Promise.resolve(); // 目前這一次讀取整理庫（「去整理庫」會等它讀完）
 function isToday(ts) { const a = new Date(ts), b = new Date(); return a.toDateString() === b.toDateString(); }
 function paintOrganize() {
@@ -122,7 +131,9 @@ function paintOrganize() {
   $('orgToday').textContent = orgItems.filter((i) => isToday(i.savedAt)).length;
   $('orgTodo').textContent = count('todo'); $('orgDoing').textContent = count('doing'); $('orgDone').textContent = count('done');
   const list = $('orgList'); list.innerHTML = '';
-  if (!orgItems.length) { list.innerHTML = '<p class="empty-org">最近 7 天還沒存知識～去知識庫存一筆吧 📚</p>'; return; }
+  document.querySelectorAll('#orgKinds .segb').forEach((b) => b.classList.toggle('on', b.dataset.kind === orgKind));
+  $('orgHint').textContent = ORG_KIND[orgKind].hint + ' 每天在設定的時間（預設晚上 10 點）提醒你沒整理完的。7 天後從這裡消失，Notion 裡照樣保留。';
+  if (!orgItems.length) { const p = document.createElement('p'); p.className = 'empty-org'; p.textContent = ORG_KIND[orgKind].empty; list.append(p); return; }
   for (const [st, label] of ORG_GROUPS) {
     const items = orgItems.filter((i) => (i.status === 'unknown' ? 'todo' : i.status) === st);
     if (!items.length) continue;
@@ -133,7 +144,8 @@ function paintOrganize() {
       const title = document.createElement('a'); title.className = 'org-title'; title.textContent = it.title;
       if (it.url && /^https:\/\/([\w-]+\.)?notion\.(so|com|site)\//.test(it.url)) { title.href = it.url; title.target = '_blank'; title.rel = 'noopener'; }
       const meta = document.createElement('span'); meta.className = 'org-meta';
-      meta.textContent = (isToday(it.savedAt) ? '今天 ' : fmtDate(it.savedAt).split(' ')[0] + ' ') + `· 剩 ${daysLeft(it.savedAt)} 天`;
+      meta.textContent = (isToday(it.savedAt) ? '今天 ' : fmtDate(it.savedAt).split(' ')[0] + ' ') + `· 剩 ${daysLeft(it.savedAt)} 天` + (it.kind === 'task' && it.date ? ` · 📅 ${fmtTaskDate(it)}` : '') + (it.kind === 'project' && it.progress ? ` · ${it.progress.total ? `任務完成 ${it.progress.done}/${it.progress.total}${it.progress.more ? '+' : ''}` : '還沒有任務'}` : '');
+      const stageSel = it.kind === 'project' ? makeStageSelect(it) : null;
       const seg = document.createElement('div'); seg.className = 'seg';
       for (const s2 of ['todo', 'doing', 'done']) {
         const b = document.createElement('button'); b.type = 'button'; b.textContent = ORG_LABEL[s2]; b.classList.add('segb');
@@ -160,11 +172,16 @@ function paintOrganize() {
         } catch (e) { row.classList.remove('tearing'); msg(e.message); }
       };
       const actions = document.createElement('div'); actions.className = 'org-actions'; actions.append(seg, write, trash);
-      row.append(title, meta, actions); g.append(row);
+      row.append(title, meta); if (stageSel) row.append(stageSel); row.append(actions); g.append(row);
     }
     list.append(g);
   }
 }
+document.querySelectorAll('#orgKinds .segb').forEach((b) => { b.onclick = () => {
+  if (b.dataset.kind === orgKind) return;
+  orgKind = b.dataset.kind; try { localStorage.setItem('orgKind', orgKind); } catch {}
+  orgItems = []; loadOrganize();
+}; });
 // 寫筆記：照這一頁的範本格式（段落標題）分段填；沒有範本格式就一整段加在最後面。草稿存在這台手機
 let noteItem = null, noteSections = [], noteItems = {};
 // 打開時 Notion 裡原本的內容，用來比對「改了哪些」
@@ -192,7 +209,9 @@ function updateCount() {
 }
 async function openNote(it) {
   noteItem = it; noteSections = [];
-  $('noteFor').textContent = '📚 ' + it.title; $('noteFor').href = it.url || '#';
+  const isKnowledge = (it.kind || 'knowledge') === 'knowledge';
+  $('modeAi').hidden = !isKnowledge; if (!isKnowledge) setMode(false); // AI 撰寫是為影片、書的筆記設計的，專案和任務只用手動寫
+  $('noteFor').textContent = (ORG_KIND[it.kind || 'knowledge']?.icon || '📚') + ' ' + it.title; $('noteFor').href = it.url || '#';
   const d = readDraft(it.id);
   $('noteText').value = d.other || '';
   const box = $('noteFields'); box.innerHTML = '<p class="hint">讀取範本格式中…</p>';
@@ -989,11 +1008,37 @@ function noteGone(e) {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !$('tab-org').hidden && $('noteSheet').hidden) loadOrganize();
 });
+// 任務的日期：「12/21」「12/21 下午 1:00」；有結束日就加「～12/23」
+function fmtTaskDate(it) {
+  const one = (s) => { const d = new Date(/T/.test(s) ? s : s + 'T00:00:00'); const day = `${d.getMonth() + 1}/${d.getDate()}`; return /T/.test(s) ? `${day} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : day; };
+  return one(it.date) + (it.dateEnd ? '～' + one(it.dateEnd) : '');
+}
+// 專案：直接改「專案狀態」（選項照 Notion）
+function makeStageSelect(it) {
+  const sel = document.createElement('select'); sel.className = 'org-stage'; sel.setAttribute('aria-label', '專案狀態');
+  const fill = (opts) => {
+    sel.innerHTML = '';
+    const list = [...new Set([...(it.stage ? [it.stage] : []), ...opts])];
+    if (!it.stage) sel.add(new Option('（專案狀態未設定）', ''));
+    for (const o of list) sel.add(new Option(o, o));
+    sel.value = it.stage || '';
+  };
+  fill(projectStages || []);
+  if (!projectStages) api('/api/fields?db=projects').then((r) => { projectStages = (r.fields.find((f) => f.name === '專案狀態') || {}).options || []; fill(projectStages); }).catch(() => {});
+  sel.onchange = async () => {
+    if (!sel.value) return;
+    const old = it.stage; it.stage = sel.value;
+    try { await api('/api/organize/stage', { id: it.id, stage: sel.value }); msg('✅ 專案狀態改成「' + sel.value + '」'); }
+    catch (e) { it.stage = old; sel.value = old || ''; msg(e.message); }
+  };
+  return sel;
+}
 function loadOrganize() {
   if (!getToken()) return orgLoading;
   $('orgList').innerHTML = '<p class="empty-org">讀取中…</p>';
+  const kind = orgKind;
   orgLoading = (async () => {
-    try { orgItems = (await api('/api/organize')).items; paintOrganize(); }
+    try { const items = (await api('/api/organize?kind=' + kind)).items; if (kind !== orgKind) return; orgItems = items; paintOrganize(); }
     catch (e) { $('orgList').innerHTML = ''; msg(e.message); }
   })();
   return orgLoading;
@@ -1535,14 +1580,104 @@ $('pushTestBtn').onclick = async () => {
 
 // 影片：抓資料 → 確認 → 存到知識庫
 function openTab(name) { document.querySelector(`.tab[data-tab="${name}"]`).click(); }
+// ===== 知識庫草稿分頁：還沒存的確認卡最多留 3 個，貼新連結不會把舊的洗掉 =====
+const MAX_DRAFTS = 3;
+const drafts = []; // 每個分頁存一份確認卡的完整快照
+let curDraft = -1; // 目前畫面上的是哪個分頁（-1＝沒有開著的確認卡）
+let previewing = false; // 正在抓新資料，這時不能切換分頁
+let loadedUrl = ''; // 目前確認卡是用哪個網址抓的（存檔用這個，不用輸入框，免得貼了新網址還沒載入就存錯）
+let knJob = Promise.resolve(); // 知識庫的 AI 填欄位（切換前要等它做完，免得填到別的分頁）
+function snapDraft() {
+  const tag = $('tpl-knowledge').closest('label').querySelector('.ai-tag');
+  const th = $('videoThumb');
+  return {
+    kind: kKind, url: loadedUrl, title: $('videoTitle').value, meta: $('videoMeta').textContent,
+    thumb: { src: th.getAttribute('src') || '', hidden: th.hidden, book: th.classList.contains('book') },
+    note: { text: $('ai-knowledge').textContent, kind: $('ai-knowledge').dataset.kind || 'ok' },
+    tpl: $('tpl-knowledge').value, tplManual: !!tplManual.knowledge, aiTag: !!tag && !tag.hidden,
+    auto: videoAuto, ai: { ...lastAi.knowledge }, fields: panel('knowledge').snapshot(),
+  };
+}
+function restoreDraft(d) {
+  applyKindUi(d.kind);
+  loadedUrl = d.url; $('videoUrl').value = d.url; $('videoTitle').value = d.title; $('videoMeta').textContent = d.meta;
+  const th = $('videoThumb'); th.classList.toggle('book', d.thumb.book); th.hidden = d.thumb.hidden;
+  if (d.thumb.src) th.src = d.thumb.src; else th.removeAttribute('src');
+  aiNote('knowledge', d.note.text, d.note.kind);
+  $('tpl-knowledge').value = d.tpl; tplManual.knowledge = d.tplManual; aiTag('knowledge', d.aiTag);
+  videoAuto = d.auto; lastAi.knowledge = { ...d.ai };
+  panel('knowledge').restore(d.fields);
+  $('videoForm').hidden = false;
+}
+function saveCur() { if (curDraft >= 0 && !$('videoForm').hidden) drafts[curDraft] = snapDraft(); }
+async function settleDraft() { // 等這一筆的 AI／範本做完，內容才是完整的
+  if (previewing) return;
+  msg('等 AI 整理完這一筆…'); await knJob; await tplJobs.knowledge; msg('');
+}
+function renderDrafts() {
+  const bar = $('draftBar'); bar.innerHTML = '';
+  bar.hidden = !(drafts.length >= 2 || (drafts.length === 1 && curDraft === -1)); // 只有一個又正開著，不用顯示
+  drafts.forEach((d, i) => {
+    const title = (i === curDraft ? $('videoTitle').value : d.title).trim() || '（還沒有標題）';
+    const x = document.createElement('span'); x.className = 'dx'; x.textContent = '✕'; x.title = '關掉這個分頁';
+    x.onclick = (e) => { e.stopPropagation(); closeDraft(i); };
+    const t = document.createElement('span'); t.className = 't'; t.textContent = (d.kind === 'book' ? '📖 ' : d.kind === 'site' ? '🌐 ' : '🎬 ') + title;
+    const b = document.createElement('div'); b.className = 'draft-tab' + (i === curDraft ? ' on' : ''); b.setAttribute('role', 'button');
+    b.append(t, x); b.onclick = () => switchDraft(i);
+    bar.append(b);
+  });
+}
+$('videoTitle').addEventListener('input', () => { if (!$('draftBar').hidden) renderDrafts(); });
+async function switchDraft(i) {
+  if (previewing) return msg('還在讀取中，等一下再切換');
+  if (i === curDraft) return;
+  if (!$('videoForm').hidden) await settleDraft();
+  saveCur(); curDraft = i; restoreDraft(drafts[i]); renderDrafts(); msg('');
+}
+function closeDraft(i) {
+  if (previewing) return msg('還在讀取中，等一下再關');
+  const t = ((i === curDraft ? $('videoTitle').value : drafts[i].title) || '').trim() || '這個分頁';
+  if (!confirm(`要關掉「${t.slice(0, 14)}」嗎？\n還沒存的內容會被清掉。`)) return;
+  drafts.splice(i, 1);
+  if (i === curDraft) {
+    if (drafts.length) { curDraft = 0; restoreDraft(drafts[0]); }
+    else { curDraft = -1; $('videoForm').hidden = true; loadedUrl = ''; $('videoUrl').value = ''; videoAuto = null; lastAi.knowledge = {}; tplManual.knowledge = false; aiTag('knowledge', false); }
+  } else if (i < curDraft) curDraft--;
+  renderDrafts();
+}
+// 貼新連結前：先把目前這個存成分頁；滿 3 個就問要不要清掉一個
+async function claimDraft() {
+  if (!$('videoForm').hidden) await settleDraft();
+  saveCur();
+  let idx = drafts.length;
+  if (drafts.length >= MAX_DRAFTS) {
+    idx = curDraft >= 0 ? curDraft : 0;
+    const t = ((idx === curDraft ? $('videoTitle').value : drafts[idx].title) || '').trim() || '（還沒有標題）';
+    if (!confirm(`分頁已經 ${MAX_DRAFTS} 個了。\n要清掉「${t.slice(0, 14)}」，換成新的嗎？\n（按「取消」可以先回去存）`)) return null;
+  }
+  return { idx, prevI: curDraft, prevD: curDraft >= 0 ? drafts[curDraft] : null };
+}
 $('videoPreviewBtn').onclick = async () => {
-  if (kKind === 'video' && isBookStoreUrl($('videoUrl').value)) { const u = $('videoUrl').value.trim(); setKind('book'); $('videoUrl').value = u; } // 貼了網路書店連結就自動切到書
-  if (kKind === 'book') { const q = $('videoUrl').value.trim(); if (!q) return msg('先輸入書名、ISBN 或網路書店連結'); return previewBook(q); }
-  const url = $('videoUrl').value.trim();
-  if (!url) return msg('先貼上影片網址');
-  msg('抓影片資料中…（約 3 秒）');
+  if (previewing) return msg('還在讀取中，等一下再貼');
+  const raw = $('videoUrl').value.trim();
+  const k = kKind === 'video' && isBookStoreUrl(raw) ? 'book' : kKind; // 貼了網路書店連結就自動切到書
+  if (!raw) return msg(k === 'book' ? '先輸入書名、ISBN 或網路書店連結' : '先貼上影片網址');
+  const slot = await claimDraft(); if (!slot) return;
+  previewing = true;
   try {
-    const r = await api('/api/video/preview', { url });
+    applyKindUi(k);
+    const ok = k === 'book' ? await previewBook(raw) : await previewVideo(raw);
+    if (ok) { loadedUrl = raw; drafts[slot.idx] = snapDraft(); curDraft = slot.idx; } // 成功才算一個新分頁
+    else if (slot.prevD) { restoreDraft(slot.prevD); curDraft = slot.prevI; $('videoUrl').value = raw; } // 失敗：回到原本的分頁
+  } catch (e) {
+    msg(e.message);
+    if (slot.prevD) { restoreDraft(slot.prevD); curDraft = slot.prevI; $('videoUrl').value = raw; }
+  } finally { previewing = false; renderDrafts(); }
+};
+async function previewVideo(url) {
+  msg(kKind === 'site' ? '讀網頁資料中…（約 3 秒）' : '抓影片資料中…（約 3 秒）');
+  try {
+    const r = await api('/api/video/preview', { url, site: kKind === 'site' });
     $('videoTitle').value = r.title || '';
     $('videoThumb').classList.remove('book');
     $('videoThumb').hidden = !r.thumbnail;
@@ -1556,25 +1691,33 @@ $('videoPreviewBtn').onclick = async () => {
     kp.reset();
     lastAi.knowledge = {}; videoAuto = r; fillVideoAuto();
     const shownTitle = $('videoTitle').value;
-    aiSuggest('knowledge', [r.title && '標題：' + r.title, r.author && '頻道：' + r.author, r.platform, r.caption && '內文：' + r.caption].filter(Boolean).join('\n'),
+    knJob = aiSuggest('knowledge', [r.title && '標題：' + r.title, r.author && '頻道：' + r.author, r.platform, r.caption && '內文：' + r.caption].filter(Boolean).join('\n'),
       (t) => { if ($('videoTitle').value === shownTitle) $('videoTitle').value = t; }, !!r.caption);
     msg(r.title ? '選好欄位後按「確認送出」' : '抓不到標題（IG／Threads 常擋），可以自己填，或直接存');
-  } catch (e) { msg(e.message); }
-};
+    return true;
+  } catch (e) { msg(e.message); return false; }
+}
 // ===== 知識庫：影片／書 =====
 let kKind = 'video';
-function setKind(k) {
+function applyKindUi(k) {
   kKind = k;
-  $('kindVideo').classList.toggle('on', k === 'video'); $('kindBook').classList.toggle('on', k === 'book');
-  $('videoUrl').placeholder = k === 'book' ? '書名、ISBN，或貼上博客來等網路書店連結' : '貼上 YouTube、IG 或 Threads 網址';
+  $('kindVideo').classList.toggle('on', k === 'video'); $('kindBook').classList.toggle('on', k === 'book'); $('kindSite').classList.toggle('on', k === 'site');
+  $('videoUrl').placeholder = k === 'book' ? '書名、ISBN，或貼上博客來等網路書店連結' : k === 'site' ? '貼上任何網頁的網址' : '貼上 YouTube、IG 或 Threads 網址';
   $('videoUrl').inputMode = k === 'book' ? 'text' : 'url';
-  $('videoHint').hidden = k === 'book';
-  $('videoForm').hidden = true; $('videoUrl').value = '';
+  $('videoHint').hidden = k !== 'video';
+}
+function setKind(k) { applyKindUi(k); $('videoForm').hidden = true; $('videoUrl').value = ''; loadedUrl = ''; }
+// 切換影片／書：開著的確認卡會留成分頁，不會被洗掉
+async function pickKind(k) {
+  if (kKind === k || previewing) return;
+  if (!$('videoForm').hidden) { await settleDraft(); saveCur(); curDraft = -1; }
+  setKind(k); renderDrafts();
 }
 // 網路書店的連結 → 書
 const isBookStoreUrl = (u) => /https?:\/\/[^\s]*(books\.com\.tw|kingstone\.com\.tw|eslite\.com|taaze\.tw|sanmin\.com\.tw|kobo\.com|readmoo\.com)\//i.test(u || '');
-$('kindVideo').onclick = () => setKind('video');
-$('kindBook').onclick = () => setKind('book');
+$('kindVideo').onclick = () => pickKind('video');
+$('kindBook').onclick = () => pickKind('book');
+$('kindSite').onclick = () => pickKind('site');
 async function previewBook(q) {
   msg('查書中…');
   let b = {};
@@ -1595,8 +1738,9 @@ async function previewBook(q) {
   kp.reset();
   lastAi.knowledge = {}; videoAuto = { book: true, ...b }; fillVideoAuto();
   const shownTitle = $('videoTitle').value;
-  aiSuggest('knowledge', ['書名：' + (b.title || q), b.authors?.length && '作者：' + b.authors.join('、'), b.description && '簡介：' + b.description].filter(Boolean).join('\n'), null);
+  knJob = aiSuggest('knowledge', ['書名：' + (b.title || q), b.authors?.length && '作者：' + b.authors.join('、'), b.description && '簡介：' + b.description].filter(Boolean).join('\n'), null);
   if (b.title) msg('選好欄位後按「確認送出」');
+  return true;
 }
 
 // 影片自動抓到的資料：蓋過範本預設；抓不到的就保留範本的值
@@ -1614,7 +1758,7 @@ function fillVideoAuto() {
   }
   if (r.author) kp.set('作者', [r.author.replace(/,/g, ' ')]); // 影片發布者（已有標籤就選到，新的會自動新增）
   if (r.uploadDate) kp.set('上傳日期', r.uploadDate);
-  kp.set('課堂筆記通路', r.channel || (r.platform === 'IG' ? 'IG' : 'YouTube'));
+  kp.set('課堂筆記通路', r.platform === 'Website' ? '' : (r.channel || (r.platform === 'IG' ? 'IG' : 'YouTube'))); // 一般網站沒有固定通路
   kp.set('相關連結', r.url);
 }
 
@@ -1693,8 +1837,11 @@ $('videoSaveBtn').onclick = async () => {
     if (kKind === 'book' && videoAuto?.coverData) { try { msg('上傳封面…'); coverUploadId = (await api('/api/upload', { dataUrl: videoAuto.coverData })).uploadId; } catch { /* 上傳失敗就用網址 */ } }
     const r = kKind === 'book'
       ? await api('/api/book', { title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value, cover: videoAuto?.thumbnail || '', coverUploadId, link: videoAuto?.link || '' })
-      : await api('/api/video', { url: $('videoUrl').value.trim(), title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value });
-    $('videoForm').hidden = true; $('videoUrl').value = ''; tplManual.knowledge = false; aiTag('knowledge', false); videoAuto = null; lastAi.knowledge = {};
+      : await api('/api/video', { url: loadedUrl || $('videoUrl').value.trim(), site: kKind === 'site', title: $('videoTitle').value, props: panel('knowledge').collect(), templateId: $('tpl-knowledge').value });
+    $('videoForm').hidden = true; $('videoUrl').value = ''; loadedUrl = ''; tplManual.knowledge = false; aiTag('knowledge', false); videoAuto = null; lastAi.knowledge = {};
+    if (curDraft >= 0) drafts.splice(curDraft, 1); // 存好的這個分頁關掉，有別的分頁就切過去
+    curDraft = -1; if (drafts.length) { curDraft = 0; restoreDraft(drafts[0]); }
+    renderDrafts();
     askOpen(r.url, '知識庫');
     msg('✅ 已存到「知識庫」');
   } catch (e) { msg(e.message); }

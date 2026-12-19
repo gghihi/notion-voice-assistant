@@ -128,6 +128,14 @@ export async function searchPages(env, dsId, titleProp, q) {
 
 export async function getPage(env, id) { return call(env, '/pages/' + id); }
 
+/** 某個專案底下的任務完成進度：{ done, total }（最多算 100 個）。找不到任務庫或讀失敗回傳 null */
+export async function projectProgress(env, projectId, relationProp = '工作專案規劃 新版 1') {
+  if (!env.TASKS_DS) return null;
+  const r = await call(env, '/data_sources/' + env.TASKS_DS + '/query', 'POST', { page_size: 100, filter: { property: relationProp, relation: { contains: projectId } } });
+  const list = r.results || [];
+  return { done: list.filter((t) => t.properties?.['已完成']?.checkbox === true).length, total: list.length, more: !!r.has_more };
+}
+
 export function pageTitle(page) {
   const t = Object.values(page.properties || {}).find((p) => p.type === 'title');
   return (t?.title || []).map((x) => x.plain_text).join('') || '（無標題）';

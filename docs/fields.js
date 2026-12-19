@@ -5,6 +5,8 @@ window.FieldPanel = function FieldPanel(db, box, baseDefaults = {}, rules = {}) 
   const values = {};
   const setters = {};
   const optionLists = {};
+  const relTitles = {}; // 關聯欄位：頁面編號 → 標題（所有關聯欄位共用，存草稿分頁時要一起帶走）
+  const relNames = new Set();
   const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, attrs); e.append(...kids); return e; };
 
   function chips(name, wrap, getLabel = (v) => v) {
@@ -47,7 +49,8 @@ window.FieldPanel = function FieldPanel(db, box, baseDefaults = {}, rules = {}) 
       label.append(wrap, el('div', { className: 'inline' }, i, btn), dl);
     } else if (f.type === 'relation') {
       values[f.name] = [];
-      const titles = {};
+      relNames.add(f.name);
+      const titles = relTitles;
       const wrap = el('div', { className: 'chips' });
       const i = el('input', { placeholder: '輸入名稱搜尋（留空顯示最近的）' });
       const results = el('div', { className: 'results' });
@@ -107,6 +110,17 @@ window.FieldPanel = function FieldPanel(db, box, baseDefaults = {}, rules = {}) 
     // 套用範本的預設值（範本有填的蓋過 APP 預設），然後重設畫面
     async useTemplate(tplValues) { await ready; defaults = tplValues ? { ...tplValues } : { ...baseDefaults }; this.reset(); },
     reset() { for (const k of Object.keys(setters)) setters[k](defaults[k]); applyVis(); },
+    // 草稿分頁用：把目前每個欄位的值完整存起來／還原（不會動到範本預設）
+    snapshot() { return JSON.parse(JSON.stringify({ values, titles: relTitles })); },
+    restore(snap) {
+      if (!snap) return this.reset();
+      Object.assign(relTitles, snap.titles || {});
+      for (const k of Object.keys(setters)) {
+        const v = snap.values?.[k];
+        setters[k](relNames.has(k) ? (v || []).map((id) => ({ id, title: relTitles[id] })) : v);
+      }
+      applyVis();
+    },
     collect() { // 藏起來的欄位不送出
       const hidden = new Set([...box.querySelectorAll('label[data-name][hidden]')].map((l) => l.dataset.name));
       const out = {}; for (const [k, v] of Object.entries(values)) if (!hidden.has(k) && (Array.isArray(v) ? v.length : v)) out[k] = v; return out;

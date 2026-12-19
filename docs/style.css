@@ -499,3 +499,15 @@ input.sw:checked::after { left:22px; }
 .g-task .g-sw input.sw::after { width:16px; height:16px; }
 .g-task .g-sw input.sw:checked::after { left:20px; }
 .g-task .g-time input[type=time] { flex:1; padding:6px 8px; min-width:0; }
+
+/* 知識庫草稿分頁（最多 3 個） */
+.draft-bar { display:flex; gap:6px; margin-top:16px; margin-bottom:-8px; position:relative; z-index:1; }
+.draft-bar[hidden] { display:none; }
+.draft-tab { flex:1 1 0; min-width:0; display:flex; align-items:center; gap:4px; padding:7px 8px 7px 10px; font-size:13px; font-weight:700; color:var(--text-2); background:var(--soft); border:2.5px solid var(--ink); border-bottom:none; border-radius:12px 12px 0 0; cursor:pointer; }
+.draft-tab.on { color:var(--text); background:var(--paper); box-shadow:inset 0 4px 0 var(--yellow); }
+.draft-tab .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+.draft-tab .dx { flex:none; padding:0 4px; font-size:12px; line-height:1.4; border-radius:6px; }
+.draft-tab .dx:hover { background:var(--yellow-soft); }
+
+/* 整理庫：專案狀態下拉 */
+.org-stage { width:100%; padding:6px 8px; font-size:13px; font-weight:700; border:2px solid var(--ink); border-radius:10px; background:var(--soft); color:var(--text); }

@@ -34,6 +34,20 @@ export function detect(raw) {
   return null;
 }
 
+/** 一般網站：任何公開的 http(s) 網址都收；本機、內部網路、IP 位址一律拒絕 */
+export function detectSite(raw) {
+  const m = String(raw || '').match(/https?:\/\/[^\s]+/);
+  if (!m) return null;
+  let u;
+  try { u = new URL(m[0]); } catch { return null; }
+  const host = u.hostname.toLowerCase();
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return null;
+  if (!host.includes('.') || /^[\d.]+$/.test(host) || host.includes(':') || host.startsWith('[')) return null; // 沒有網域名稱、或直接給 IP
+  if (/(^|\.)(localhost|local|internal|lan|home|corp|test|invalid|example)$/.test(host)) return null;
+  u.hash = '';
+  return { platform: 'Website', host: host.replace(/^www\./, ''), url: u.toString() };
+}
+
 const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; notion-voice-assistant)', 'Accept-Language': 'zh-TW,zh;q=0.9' };
 const decode = (s) => s && s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 const meta = (html, prop) => decode((html.match(new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${prop}["'][^>]+content=["']([^"']*)`, 'i')) || [])[1] || null);
@@ -75,6 +89,18 @@ export async function fetchInfo(v, fetchImpl = fetch) {
       info.uploadDate = (meta(html, 'uploadDate') || (html.match(/"(?:uploadDate|publishDate)":"(\d{4}-\d{2}-\d{2})/) || [])[1] || '').slice(0, 10) || null;
       info.title ||= meta(html, 'og:title');
     } catch {}
+  } else if (v.platform === 'Website') {
+    try {
+      const html = await getText(v.url, fetchImpl);
+      const pageTitle = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1];
+      info.title = (meta(html, 'og:title') || meta(html, 'twitter:title') || (pageTitle && decode(pageTitle.replace(/\s+/g, ' ').trim())) || '').slice(0, 150) || null;
+      info.author = (meta(html, 'author') || meta(html, 'article:author') || meta(html, 'og:site_name') || '').slice(0, 100) || v.host;
+      const img = meta(html, 'og:image') || meta(html, 'twitter:image');
+      if (img) { try { info.thumbnail = new URL(img, v.url).toString(); } catch {} }
+      const desc = meta(html, 'og:description') || meta(html, 'description');
+      if (desc) info.caption = desc.slice(0, 1500);
+    } catch {}
+    info.author ||= v.host;
   } else if (v.platform === 'Threads') {
     try {
       const html = await getText(v.url, fetchImpl);
@@ -128,24 +154,26 @@ export async function fetchInfo(v, fetchImpl = fetch) {
 
 /** 組出 Notion 頁面內容 */
 export function buildPage(env, v, info, kind) {
-  const title = info.title || { IG: 'Instagram 影片', Threads: 'Threads 貼文', YouTube: 'YouTube 影片' }[v.platform];
+  const title = info.title || { IG: 'Instagram 影片', Threads: 'Threads 貼文', YouTube: 'YouTube 影片', Website: v.host || '網站' }[v.platform];
   const props = {
     Name: { title: [{ type: 'text', text: { content: title.slice(0, 200) } }] },
     相關連結: { url: v.url },
-    課堂筆記通路: { select: { name: CHANNEL[v.platform] } },
     觀看性質: { select: { name: '想看' } },
     知識庫性質: { select: { name: KINDS.includes(kind) ? kind : '課堂筆記' } },
   };
   // 頻道名稱：和現有選項一樣就直接選到，沒有的話 Notion 會自動新增（逗號不能出現在選項名稱）
+  if (CHANNEL[v.platform]) props.課堂筆記通路 = { select: { name: CHANNEL[v.platform] } }; // 一般網站沒有固定通路，留空讓使用者自己選
   if (info.author) props.作者 = { multi_select: [{ name: info.author.replace(/,/g, ' ').slice(0, 100) }] };
   if (info.uploadDate) props.上傳日期 = { date: { start: info.uploadDate } };
 
   const children = v.platform === 'YouTube'
     ? [{ object: 'block', type: 'video', video: { type: 'external', external: { url: v.url } } }]
-    : [
-        { object: 'block', type: 'embed', embed: { url: v.url } },
-        { object: 'block', type: 'bookmark', bookmark: { url: v.url } },
-      ];
+    : v.platform === 'Website'
+      ? [{ object: 'block', type: 'bookmark', bookmark: { url: v.url } }]
+      : [
+          { object: 'block', type: 'embed', embed: { url: v.url } },
+          { object: 'block', type: 'bookmark', bookmark: { url: v.url } },
+        ];
   // 內文只拿來讓 AI 取標題，不存進 Notion 頁面
   const page = { parent: { type: 'data_source_id', data_source_id: env.KNOWLEDGE_DS }, properties: props, children };
   if (info.thumbnail && /^https:\/\//.test(info.thumbnail)) page.cover = { type: 'external', external: { url: info.thumbnail } };

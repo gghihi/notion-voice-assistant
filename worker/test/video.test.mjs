@@ -82,3 +82,35 @@ test('Threads 分享短網址 → 真正的貼文網址', async () => {
   assert.equal(fail.share, true);
 });
 
+
+// ---- 一般網站 ----
+import { detectSite } from '../src/video.js';
+
+test('網站：公開網址收，本機／內部／IP 拒絕', () => {
+  assert.equal(detectSite('看這個 https://www.example-blog.com/a/b?x=1#top 不錯').host, 'example-blog.com');
+  assert.equal(detectSite('https://www.example-blog.com/a/b?x=1#top').url, 'https://www.example-blog.com/a/b?x=1');
+  for (const bad of ['http://localhost:8787/x', 'http://127.0.0.1/', 'http://192.168.1.1/', 'http://[::1]/', 'http://nas.local/', 'http://intranet/', 'ftp://a.com/x', 'https://u:p@a.com/', '沒有網址']) {
+    assert.equal(detectSite(bad), null, bad);
+  }
+});
+
+test('網站：讀標題、作者（網站名）、縮圖；存成書籤、不寫通路', async () => {
+  const html = '<html><head><title>備用標題</title><meta property="og:title" content="好文章 &amp; 好心得"><meta property="og:site_name" content="某部落格"><meta property="og:image" content="/img/a.jpg"><meta property="og:description" content="這是摘要"></head></html>';
+  const v = detectSite('https://blog.example-site.com/post/1');
+  const info = await fetchInfo(v, async () => ({ ok: true, text: async () => html }));
+  assert.equal(info.title, '好文章 & 好心得');
+  assert.equal(info.author, '某部落格');
+  assert.equal(info.thumbnail, 'https://blog.example-site.com/img/a.jpg');
+  assert.equal(info.caption, '這是摘要');
+  const page = buildPage({ KNOWLEDGE_DS: 'ds' }, v, info);
+  assert.equal(page.properties.課堂筆記通路, undefined);
+  assert.equal(page.properties.相關連結.url, v.url);
+  assert.deepEqual(page.children.map((b) => b.type), ['bookmark']);
+});
+
+test('網站：抓不到標題就用網域當標題、作者', async () => {
+  const v = detectSite('https://www.example-blog.com/p');
+  const info = await fetchInfo(v, async () => { throw new Error('x'); });
+  assert.equal(info.author, 'example-blog.com');
+  assert.equal(buildPage({ KNOWLEDGE_DS: 'ds' }, v, info).properties.Name.title[0].text.content, 'example-blog.com');
+});

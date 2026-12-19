@@ -23,16 +23,18 @@ CREATE TABLE saved (
   url TEXT,
   saved_at INTEGER NOT NULL
 );
--- 整理庫：存進知識庫的項目（只留 7 天，和公佈欄分開，撕公佈欄不影響這裡）
+-- 整理庫：存進知識庫、專案庫、任務庫的項目（kind：knowledge／project／task）（只留 7 天，和公佈欄分開，撕公佈欄不影響這裡）
 CREATE TABLE organize (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
   url TEXT,
-  saved_at INTEGER NOT NULL
+  saved_at INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'knowledge'
 );
 -- 整理庫的附加紀錄：在 APP 打開過的時間、手動改回「還沒整理」的時間
 CREATE TABLE organize_meta (
   id INTEGER PRIMARY KEY,
   opened_at INTEGER,
-  reset_at INTEGER
+  reset_at INTEGER,
+  done_at INTEGER
 );

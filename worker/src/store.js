@@ -2,7 +2,7 @@
 // 用「鬧鐘」（alarm）在下一個提醒時間叫醒自己，不用每分鐘檢查。
 import { DurableObject } from 'cloudflare:workers';
 import { readFileSync } from './schema.js';
-import { addOrganize, listOrganize, getOrganize, withStatus, nextTenPm, digestMessage, removeOrganize, markOpened, markReset } from './organize.js';
+import { addOrganize, listOrganize, getOrganize, withStatus, nextTenPm, digestMessage, removeOrganize, markOpened, markReset, markDone } from './organize.js';
 import { addSaved, listSaved, removeSaved, getSaved, removeSavedByUrl } from './board.js';
 import { runJob, jobErrorText, notifyJob, JOB_KEEP } from './jobs.js';
 import { saveSubscription, addReminder, pushAll, pushTo, runDueReminders, nextReminderAt } from './reminders.js';
@@ -27,6 +27,10 @@ export class Store extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     for (const stmt of readFileSync().split(';').map((s) => s.trim()).filter(Boolean)) this.sql.exec(stmt.replace(/^CREATE (TABLE|INDEX) /, 'CREATE $1 IF NOT EXISTS '));
+    // 既有的表不會因為 CREATE IF NOT EXISTS 長出新欄位，所以另外補（已經有就略過）
+    for (const alter of ["ALTER TABLE organize ADD COLUMN kind TEXT NOT NULL DEFAULT 'knowledge'", 'ALTER TABLE organize_meta ADD COLUMN done_at INTEGER']) {
+      try { this.sql.exec(alter); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
+    }
     this.e = { ...env, DB: d1Like(this.sql) };
   }
   // 鬧鐘設在「下一個提醒」和「下一個晚上 10 點整理提醒」比較早的那個
@@ -81,10 +85,11 @@ export class Store extends DurableObject {
     if (old.length) await this.ctx.storage.delete(old);
   }
   async addOrganize(item) { await addOrganize(this.e, item); await this.reschedule(); }
-  async listOrganize() { return listOrganize(this.e); }
+  async listOrganize(kind) { return listOrganize(this.e, kind); }
   async getOrganize(id) { return getOrganize(this.e, id); }
-  async markOpened(id) { return markOpened(this.e, id); }
-  async markReset(id) { return markReset(this.e, id); }
+  async markOpened(id, at) { return markOpened(this.e, id, at); }
+  async markReset(id, at) { return markReset(this.e, id, at); }
+  async markDone(id, at) { return markDone(this.e, id, at); }
   // 整理提醒的時間（台灣時間），預設 22:00、開啟
   async digestSetting() { return (await this.ctx.storage.get('digestSetting')) || { h: 22, m: 0, on: true }; }
   async setDigestSetting(d) {
@@ -95,7 +100,7 @@ export class Store extends DurableObject {
   }
   // 從整理庫刪掉：同一頁在公佈欄的紀錄也一起拿掉
   async deleteOrganize(id) { const it = await getOrganize(this.e, id); if (!it) return null; await removeOrganize(this.e, id); await removeSavedByUrl(this.e, it.url); return it; }
-  async organizeWithStatus() { return withStatus(this.e, await listOrganize(this.e)); }
+  async organizeWithStatus(kind, opts) { return withStatus(this.e, await listOrganize(this.e, kind), opts); }
   async saveSubscription(sub) { return saveSubscription(this.e, sub); }
   async addReminder(r) { await addReminder(this.e, r); await this.reschedule(); }
   async pushAll(msg) { return pushAll(this.e, msg); }
@@ -114,7 +119,7 @@ export class Store extends DurableObject {
       const d = await this.digestSetting();
       await this.ctx.storage.put('digestAt', nextTenPm(Date.now(), d.h, d.m));
       try {
-        const msg = d.on ? digestMessage(await this.organizeWithStatus()) : null;
+        const msg = d.on ? digestMessage(await this.organizeWithStatus(undefined, { light: true })) : null;
         if (msg) await pushAll(this.e, msg); // 全部整理完（或關掉提醒）就不提醒
       } catch (e) { console.log('digest', e.message); }
     }

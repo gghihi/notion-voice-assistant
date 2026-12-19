@@ -2,11 +2,11 @@
 import { checkPassword, issueToken, verifyToken } from './auth.js';
 import { checkDataSources, createNote, createTask, createPage, listTemplates, createPageWithTemplate, getDataSource, searchPages, getPage, pageTitle, pageIdFromUrl, trashPage, updatePageProps, appendBlocks, paragraphs, uploadImage, listChildren, insertAfter, outlineOf, sectionEnd, sectionAnchor, itemBlocks, getBlock } from './notion.js';
 import { DBS, describe, toNotionProps, fromNotionProps } from './fields.js';
-import { STATUS_TO_NOTION } from './organize.js';
+import { STATUS_TO_NOTION, patchFor, kindOfDb, KINDS as ORG_KINDS } from './organize.js';
 import { lookupBook, lookupBookUrl, buildBookPage, fetchCover } from './book.js';
 import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
-import { detect, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
+import { detect, detectSite, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { parseWhen, twIso, taskDate } from './when.js';
 export { taskDate };
 import { fillGuide, createTasks, aiGoals, aiOutcome, aiPlan, aiTasks } from './guide.js';
@@ -47,7 +47,7 @@ async function cachedFields(env, db) {
 // 記到公佈欄；就算記失敗也不影響已經存好的 Notion 資料
 async function remember(env, db, title, pageUrl) {
   try { await store(env).addSaved({ db, title, url: pageUrl }); } catch (e) { console.log('board', e.message); }
-  if (db === 'knowledge') { try { await store(env).addOrganize({ title, url: pageUrl }); } catch (e) { console.log('organize', e.message); } }
+  if (kindOfDb(db)) { try { await store(env).addOrganize({ title, url: pageUrl, kind: kindOfDb(db) }); } catch (e) { console.log('organize', e.message); } }
 }
 
 // 範本編號：沒選回傳 null；選了但資料庫裡沒有回傳 false
@@ -157,7 +157,8 @@ export default {
         }
       }
       if (url.pathname === '/api/organize' && req.method === 'GET') {
-        return json({ items: await store(env).organizeWithStatus() }, 200, h);
+        const kind = url.searchParams.get('kind');
+        return json({ items: await store(env).organizeWithStatus(ORG_KINDS.includes(kind) ? kind : 'knowledge') }, 200, h);
       }
       if (url.pathname === '/api/organize/outline' && req.method === 'GET') {
         // 讀出這一頁的範本格式（段落標題），讓 APP 照格式分段填
@@ -317,8 +318,9 @@ export default {
         // 寫了筆記就算「整理中」；選了「完成」就標記完成
         const status = body.markDone ? 'done' : 'doing';
         await store(env).markOpened(item.id); // 記下「寫過筆記」
-        const props = { ...STATUS_TO_NOTION[status] };
-        try { await updatePageProps(env, pid, props); } catch (e) { if (e.status !== 400) throw e; delete props.Done; await updatePageProps(env, pid, props).catch(() => {}); }
+        const props = { ...patchFor(item.kind, status) };
+        if (item.kind === 'project' && status === 'done') await store(env).markDone(item.id); // 專案的「完成」記在 APP
+        if (Object.keys(props).length) { try { await updatePageProps(env, pid, props); } catch (e) { if (e.status !== 400) throw e; delete props.Done; await updatePageProps(env, pid, props).catch(() => {}); } }
         return json({ ok: true, status }, 200, h);
       }
       if (url.pathname === '/api/upload' && req.method === 'POST') {
@@ -357,20 +359,43 @@ export default {
         await store(env).deleteOrganize(item.id);
         return json({ ok: true }, 200, h);
       }
+      if (url.pathname === '/api/organize/stage' && req.method === 'POST') {
+        // 專案：直接改「專案狀態」（只接受 Notion 裡現有的選項，只限整理庫裡的專案）
+        const body = await readJson(req);
+        const item = await store(env).getOrganize(body?.id);
+        const pid = item && item.kind === 'project' && pageIdFromUrl(item.url);
+        if (!pid) { console.log('gone', url.pathname, item ? 'bad_kind' : 'no_row'); return json({ error: GONE_MSG, gone: true }, 404, h); }
+        const opts = (await cachedFields(env, 'projects')).find((f) => f.name === '專案狀態')?.options || [];
+        if (typeof body.stage !== 'string' || !opts.includes(body.stage)) return json({ error: '沒有這個專案狀態' }, 400, h);
+        await updatePageProps(env, pid, { 專案狀態: { select: { name: body.stage } } });
+        return json({ ok: true, stage: body.stage }, 200, h);
+      }
       if (url.pathname === '/api/organize/status' && req.method === 'POST') {
         const body = await readJson(req);
-        const patch = STATUS_TO_NOTION[body?.status];
         // 只能改「整理庫裡有的」頁面
-        const item = patch && await store(env).getOrganize(body.id);
+        const item = ['todo', 'doing', 'done'].includes(body?.status) ? await store(env).getOrganize(body.id) : null;
         const pid = item && pageIdFromUrl(item.url);
         if (!pid) { console.log('gone', url.pathname, item ? 'bad_url' : 'no_row'); return json({ error: GONE_MSG, gone: true }, 404, h); }
-        const fields = await cachedFields(env, 'knowledge');
-        const props = { ...patch };
-        if (!fields.some((f) => f.name === '觀看性質')) delete props.觀看性質;
-        try { await updatePageProps(env, pid, props); }
-        catch (e) { if (e.status !== 400) throw e; delete props.Done; await updatePageProps(env, pid, props); } // 沒有 Done 欄位就只改觀看性質
-        if (body.status === 'todo') await store(env).markReset(body.id); // 手動改回「還沒整理」，之前的紀錄不算
-        if (body.status === 'doing') await store(env).markOpened(body.id); // 手動按「整理中」
+        const props = { ...patchFor(item.kind, body.status) };
+        if (item.kind === 'knowledge') {
+          const fields = await cachedFields(env, 'knowledge');
+          if (!fields.some((f) => f.name === '觀看性質')) delete props.觀看性質;
+        }
+        if (Object.keys(props).length) {
+          try { await updatePageProps(env, pid, props); }
+          catch (e) { if (e.status !== 400) throw e; delete props.Done; if (Object.keys(props).length) await updatePageProps(env, pid, props); } // 沒有 Done 欄位就只改觀看性質
+        }
+        const st = store(env);
+        if (item.kind === 'knowledge') {
+          if (body.status === 'todo') await st.markReset(body.id); // 手動改回「還沒整理」，之前的紀錄不算
+          if (body.status === 'doing') await st.markOpened(body.id); // 手動按「整理中」
+        } else {
+          // 專案、任務：完成記時間；改回其他狀態時，先清掉之前的紀錄再記新的（時間差 1 毫秒，讓「後來的」算數）
+          const t = Date.now();
+          await st.markReset(body.id, t);
+          if (body.status === 'doing') await st.markOpened(body.id, t + 1);
+          if (body.status === 'done') await st.markDone(body.id, t + 1);
+        }
         return json({ ok: true }, 200, h);
       }
       if (url.pathname === '/api/board' && req.method === 'GET') {
@@ -478,8 +503,9 @@ export default {
         return json(r, 200, h);
       }
       if (url.pathname === '/api/video/preview' && req.method === 'POST') {
-        const v = await resolveShare(detect((await readJson(req))?.url));
-        if (!v) return json({ error: '看不懂這個網址，目前支援 YouTube、Instagram、Threads' }, 400, h);
+        const pb = await readJson(req);
+        const v = pb?.site ? detectSite(pb?.url) : await resolveShare(detect(pb?.url));
+        if (!v) return json({ error: pb?.site ? '這個網址不能用，請貼公開網站的完整網址（http 或 https 開頭）' : '看不懂這個網址，目前支援 YouTube、Instagram、Threads（一般網頁請切到「🌐 網站」）' }, 400, h);
         return json({ ...v, channel: CHANNEL[v.platform], ...(await fetchInfo(v)) }, 200, h);
       }
       if (url.pathname === '/api/fields' && req.method === 'GET') {
@@ -525,8 +551,8 @@ export default {
       }
       if (url.pathname === '/api/video' && req.method === 'POST') {
         const body = await readJson(req);
-        const v = await resolveShare(detect(body?.url));
-        if (!v) return json({ error: '看不懂這個網址，目前支援 YouTube、Instagram、Threads' }, 400, h);
+        const v = body?.site ? detectSite(body?.url) : await resolveShare(detect(body?.url));
+        if (!v) return json({ error: body?.site ? '這個網址不能用，請貼公開網站的完整網址（http 或 https 開頭）' : '看不懂這個網址，目前支援 YouTube、Instagram、Threads' }, 400, h);
         const info = await fetchInfo(v);
         if (typeof body.title === 'string' && body.title.trim()) info.title = body.title.trim().slice(0, 200);
         const page = buildPage(env, v, info, body.kind);

@@ -93,3 +93,63 @@ test('書筆記：重點裡的總結框', () => {
   assert.equal(kids[0].callout.icon.emoji, '☀️');
   assert.equal(kids[1].type, 'heading_3');
 });
+
+// ---- 專案、任務的整理庫 ----
+import { patchFor, kindOfDb, addOrganize, listOrganize } from '../src/organize.js';
+
+test('任務的整理狀態：看「已完成」勾選框；專案看 APP 記的完成時間', () => {
+  const task = (done) => ({ properties: { 已完成: { checkbox: !!done } } });
+  assert.equal(statusOf(task(false), {}, 'task'), 'todo');
+  assert.equal(statusOf(task(false), { opened_at: 100 }, 'task'), 'doing');
+  assert.equal(statusOf(task(true), {}, 'task'), 'done');
+  assert.equal(statusOf(task(true), { opened_at: 100, reset_at: 200 }, 'task'), 'done'); // 勾了就是完成，不管 reset
+  const proj = { properties: {} };
+  assert.equal(statusOf(proj, {}, 'project'), 'todo');
+  assert.equal(statusOf(proj, { opened_at: 100 }, 'project'), 'doing');
+  assert.equal(statusOf(proj, { done_at: 300 }, 'project'), 'done');
+  assert.equal(statusOf(proj, { done_at: 300, reset_at: 400 }, 'project'), 'todo'); // 之後改回去
+  assert.equal(statusOf(proj, { done_at: 300, reset_at: 400, opened_at: 401 }, 'project'), 'doing');
+});
+
+test('改狀態寫回 Notion：任務只動已完成、專案不動 Notion、知識照舊', () => {
+  assert.deepEqual(patchFor('task', 'done'), { 已完成: { checkbox: true } });
+  assert.deepEqual(patchFor('task', 'doing'), { 已完成: { checkbox: false } });
+  assert.deepEqual(patchFor('project', 'done'), {});
+  assert.equal(patchFor('task', 'bad'), null);
+  assert.deepEqual(patchFor('knowledge', 'done'), STATUS_TO_NOTION_FOR_TEST.done);
+  assert.equal(kindOfDb('projects'), 'project');
+  assert.equal(kindOfDb('tasks'), 'task');
+  assert.equal(kindOfDb('knowledge'), 'knowledge');
+  assert.equal(kindOfDb('x'), null);
+});
+import { STATUS_TO_NOTION as STATUS_TO_NOTION_FOR_TEST } from '../src/organize.js';
+
+test('每晚提醒：只有知識維持原樣；有專案或任務就合併成一則', () => {
+  const only = digestMessage([{ title: 'a', status: 'todo', kind: 'knowledge' }]);
+  assert.match(only.title, /知識整理/);
+  const mixed = digestMessage([
+    { title: '影片', status: 'todo', kind: 'knowledge' }, { title: '寫企劃', status: 'doing', kind: 'project' },
+    { title: '訂場地', status: 'todo', kind: 'task' }, { title: '買菜', status: 'todo', kind: 'task' }, { title: '完成的', status: 'done', kind: 'task' },
+  ]);
+  assert.equal(mixed.tag, 'organize-digest');
+  assert.match(mixed.body, /知識 1、專案 1、任務 2/);
+  assert.equal(digestMessage([{ title: 'x', status: 'done', kind: 'project' }]), null);
+});
+
+test('整理庫：依種類列出，沒標種類的舊資料算知識', async () => {
+  let sqlite; try { sqlite = await import('node:sqlite'); } catch { return; } // 這個 Node 沒有內建 sqlite 就略過
+  const db = new sqlite.DatabaseSync(':memory:');
+  db.exec("CREATE TABLE organize (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, url TEXT, saved_at INTEGER NOT NULL)");
+  db.exec("INSERT INTO organize (title, url, saved_at) VALUES ('舊資料', 'u0', " + Date.now() + ")");
+  // Store 啟動時補欄位的寫法
+  db.exec("ALTER TABLE organize ADD COLUMN kind TEXT NOT NULL DEFAULT 'knowledge'");
+  assert.throws(() => db.exec("ALTER TABLE organize ADD COLUMN kind TEXT NOT NULL DEFAULT 'knowledge'"), /duplicate column/i); // 第二次會報這個錯，Store 會略過
+  const env = { DB: { prepare(q) { let a = []; const st = { bind: (...x) => { a = x; return st; }, all: async () => ({ results: db.prepare(q).all(...a) }), run: async () => { db.prepare(q).run(...a); } }; return st; } } };
+  await addOrganize(env, { title: '專案 A', url: 'u1', kind: 'project' });
+  await addOrganize(env, { title: '任務 B', url: 'u2', kind: 'task' });
+  await addOrganize(env, { title: '亂填', url: 'u3', kind: 'bogus' });
+  assert.deepEqual((await listOrganize(env, 'knowledge')).map((x) => x.title).sort(), ['亂填', '舊資料']);
+  assert.deepEqual((await listOrganize(env, 'project')).map((x) => x.title), ['專案 A']);
+  assert.deepEqual((await listOrganize(env, 'task')).map((x) => x.title), ['任務 B']);
+  assert.equal((await listOrganize(env)).length, 4);
+});
