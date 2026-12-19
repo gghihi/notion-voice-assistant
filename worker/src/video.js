@@ -102,17 +102,33 @@ export async function fetchInfo(v, fetchImpl = fetch) {
     } catch {}
     info.author ||= v.host;
   } else if (v.platform === 'Threads') {
+    const handle = (v.url.match(/@([\w.]+)/) || [])[1] || null;
+    let text = null, how = 'none';
     try {
       const html = await getText(v.url, fetchImpl);
-      // og:title 例如「AI 主理人 (@be.ai.curator) on Threads」；og:description 是貼文內容
-      const ogTitle = decode(meta(html, 'og:title') || '');
+      // og:title 例如「Threads 上的 AI 主理人（@be.ai.curator）」或舊格式「AI 主理人 (@be.ai.curator) on Threads」；og:description 是貼文內容
+      const ogTitle = decode(meta(html, 'og:title') || '').replace(/^Threads\s*上的\s*/, '');
       const by = ogTitle.match(/^(.+?)\s*[(（]@/) || ogTitle.match(/^(.+?)\s*(?:on|在)\s*Threads/i);
-      info.author = by ? by[1].trim() : (v.url.match(/@([\w.]+)/) || [])[1] || null;
+      info.author = by ? by[1].trim() : null;
       info.thumbnail = meta(html, 'og:image');
-      const text = meta(html, 'og:description');
-      if (text) { info.caption = text.slice(0, 1500); info.title = text.split('\n')[0].slice(0, 150); }
+      text = meta(html, 'og:description') || meta(html, 'description') || null;
+      if (text) how = 'og';
     } catch {}
-    if (!info.author) info.author = (v.url.match(/@([\w.]+)/) || [])[1] || null;
+    // 主頁沒給內文（例如被擋、只回登入頁）時，改讀貼文的嵌入頁，那裡通常有完整內文
+    if (!text) {
+      try {
+        const emb = await getText(v.url.replace(/[?#].*$/, '').replace(/\/?$/, '/embed'), fetchImpl);
+        const body = emb.match(/class="BodyTextContainer"[^>]*>([\s\S]*?)<\/span><\/span>/);
+        if (body) text = decode(body[1].replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '')).trim() || null;
+        if (text) how = 'embed';
+        if (!info.thumbnail) { const img = emb.match(/class="MediaContainer"[\s\S]*?<img[^>]+src="([^"]+)"/); if (img) info.thumbnail = decode(img[1]); }
+      } catch {}
+    }
+    console.log('threads', how); // 只記用哪一種方式拿到內文，不記內容
+    if (text) { info.caption = text.slice(0, 1500); info.title = text.split('\n')[0].slice(0, 150); }
+    if (!info.author) info.author = handle;
+    // 圖片或影片貼文沒有文字時，標題至少帶上作者
+    if (!info.title) info.title = info.author ? `${info.author} 的 Threads 貼文` : null;
   } else {
     try {
       const html = await getText(v.url, fetchImpl);

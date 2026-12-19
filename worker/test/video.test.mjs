@@ -114,3 +114,25 @@ test('網站：抓不到標題就用網域當標題、作者', async () => {
   assert.equal(info.author, 'example-blog.com');
   assert.equal(buildPage({ KNOWLEDGE_DS: 'ds' }, v, info).properties.Name.title[0].text.content, 'example-blog.com');
 });
+
+// ---- Threads ----
+test('Threads：新格式的標題要認得作者；內文來自 og:description', async () => {
+  const html = '<meta property="og:title" content="Threads 上的 Micky Yang（@yangmicky）"><meta property="og:description" content="開店不用買字型\n第二行"><meta property="og:image" content="https://x.com/a.jpg">';
+  const info = await fetchInfo(detect('https://www.threads.com/@yangmicky/post/Dg630I6E2jh'), async () => ({ ok: true, text: async () => html }));
+  assert.equal(info.author, 'Micky Yang');
+  assert.equal(info.title, '開店不用買字型');
+  assert.equal(info.thumbnail, 'https://x.com/a.jpg');
+});
+test('Threads：主頁沒有內文就改讀嵌入頁', async () => {
+  const main = '<meta property="og:title" content="Threads">';
+  const embed = '<div class="MediaContainer"><img src="https://x.com/m.jpg"></div><span class="BodyTextContainer"><span>嵌入頁的內文 &amp; 第二句</span></span></span>';
+  const asked = [];
+  const info = await fetchInfo(detect('https://www.threads.com/@yangmicky/post/Dg630I6E2jh'), async (u) => { asked.push(u); return { ok: true, text: async () => (u.endsWith('/embed') ? embed : main) }; });
+  assert.ok(asked.some((u) => u.endsWith('/post/Dg630I6E2jh/embed')));
+  assert.equal(info.title, '嵌入頁的內文 & 第二句');
+  assert.equal(info.author, 'yangmicky');
+});
+test('Threads：圖片貼文沒有文字，標題帶作者', async () => {
+  const info = await fetchInfo(detect('https://www.threads.com/@yangmicky/post/Dg630I6E2jh'), async () => ({ ok: true, text: async () => '<meta property="og:title" content="Threads">' }));
+  assert.equal(info.title, 'yangmicky 的 Threads 貼文');
+});
