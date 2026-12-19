@@ -61,6 +61,11 @@ async function readJson(req, max = 20000) {
   return req.json().catch(() => null);
 }
 
+// 給 AI 挑範本的額外說明（使用者的習慣）：任務一般都用「有目的性的活動」，只有特殊情況才換
+const TPL_HINT = {
+  tasks: '使用者的習慣：一般的任務都選名稱含「有目的性」的範本；只有明顯是節目規劃（對應該節目名稱的範本）或出遊、出去玩（出去玩範本）才選別的，拿不準就選含「有目的性」的那個。',
+};
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -137,7 +142,7 @@ export default {
         const label = { projects: '專案庫', tasks: '任務庫', knowledge: '知識庫' }[db];
         try {
           const templates = await listTemplates(env, env[DBS[db].env]);
-          return json({ templateId: await aiPickTemplate(env, label, text, templates) }, 200, h);
+          return json({ templateId: await aiPickTemplate(env, label, text, templates, TPL_HINT[db] || '') }, 200, h);
         } catch (e) {
           if (e.kind) return json({ templateId: null, notice: aiNotice(e) }, 200, h);
           throw e;

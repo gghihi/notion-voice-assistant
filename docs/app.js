@@ -258,6 +258,7 @@ async function openNote(it) {
 }
 // 依目前的 noteItems 和文字內容，重畫筆記本的段落（打開、上一步、復原都會用到）
 let noteSrc = null;
+const isKnowledgeNote = () => (noteItem?.kind || 'knowledge') === 'knowledge';
 function renderFields(secVals) {
   const box = $('noteFields'); box.innerHTML = '';
   for (const sec of noteSections) {
@@ -265,7 +266,7 @@ function renderFields(secVals) {
     if (sec.existing?.container) continue; // 底下都是收合清單的標題（例如快速回顧），每個收合清單自己一格
     const preset = presetOf(sec);
     if (preset) { box.append(buildPreset(sec, preset)); continue; }
-    const wrap = document.createElement('label'); wrap.className = 'note-sec plain-sec'; wrap.hidden = true; // 一般段落改在 AI 模式填
+    const wrap = document.createElement('label'); wrap.className = 'note-sec plain-sec'; wrap.hidden = isKnowledgeNote(); // 知識庫的一般段落改在 AI 模式填；專案、任務沒有 AI 模式，直接在這裡寫
     const head = document.createElement('div'); head.className = 'note-sec-head';
     const name = document.createElement('span'); name.textContent = sec.text;
     const ta = document.createElement('textarea'); ta.rows = 3; ta.dataset.id = sec.id; ta.value = secVals[sec.id] || '';
@@ -274,7 +275,7 @@ function renderFields(secVals) {
   }
   const hasSections = !!box.children.length;
   if (hasSections && !box.querySelector('.note-sec:not(.plain-sec)')) {
-    const tip = document.createElement('p'); tip.className = 'hint'; tip.textContent = '這一頁的段落都是一般文字段落，請到「✨ AI 撰寫」填寫'; box.prepend(tip);
+    if (isKnowledgeNote()) { const tip = document.createElement('p'); tip.className = 'hint'; tip.textContent = '這一頁的段落都是一般文字段落，請到「✨ AI 撰寫」填寫'; box.prepend(tip); }
   }
   $('noteOther').hidden = hasSections || !$('aiPanel').hidden; $('noteMic').hidden = true;
   if (!$('aiPanel').hidden) { renderVoiceList(); renderPreview(); }
@@ -1776,7 +1777,7 @@ async function loadTemplatesNow(db) {
     sel.innerHTML = '';
     sel.add(new Option('不用範本', ''));
     for (const t of templates) sel.add(new Option(t.name, t.id));
-    const pick = (db === 'knowledge' && templates.find((t) => t.name.includes('課堂筆記'))) || templates.find((t) => t.isDefault);
+    const pick = (db === 'knowledge' && templates.find((t) => t.name.includes('課堂筆記'))) || (db === 'tasks' && templates.find((t) => t.name.includes('有目的性'))) || templates.find((t) => t.isDefault); // 任務一般都用「有目的性的活動」，特殊情況 AI 或自己再換
     if (pick) sel.value = pick.id;
     await applyTemplate(db);
   } catch { tplLoaded[db] = false; sel.innerHTML = ''; sel.add(new Option('不用範本（範本讀取失敗）', '')); }
