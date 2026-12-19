@@ -1627,7 +1627,35 @@ function renderDrafts() {
     b.append(t, x); b.onclick = () => switchDraft(i);
     bar.append(b);
   });
+  persistDrafts();
 }
+// 草稿存進手機：從 IG 等 APP「分享」進來時網頁會整個重新載入，只放在記憶體的分頁就會不見
+const DRAFT_KEY = 'drafts1';
+function persistDrafts() {
+  try {
+    saveCur();
+    const slim = drafts.map((d) => {
+      const t = { ...d, auto: d.auto ? { ...d.auto, coverData: undefined } : d.auto };
+      if ((t.thumb?.src || '').startsWith('data:')) t.thumb = { ...t.thumb, src: '', hidden: true }; // 封面圖太大，不留
+      return t;
+    });
+    if (slim.length) localStorage.setItem(DRAFT_KEY, JSON.stringify(slim)); else localStorage.removeItem(DRAFT_KEY);
+  } catch { /* 空間不夠就算了，分頁只在這次開著時有效 */ }
+}
+function loadDrafts() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
+    if (Array.isArray(saved)) drafts.push(...saved.filter((d) => d && d.fields && d.kind).slice(0, MAX_DRAFTS));
+  } catch { /* 讀不懂就當沒有 */ }
+  curDraft = -1; // 重新打開時不自動展開，點分頁才回到原樣
+  renderDrafts();
+}
+let persistTimer = null;
+const persistSoon = () => { clearTimeout(persistTimer); persistTimer = setTimeout(persistDrafts, 800); };
+$('videoForm').addEventListener('input', persistSoon);
+$('videoForm').addEventListener('change', persistSoon);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistDrafts(); });
+window.addEventListener('pagehide', persistDrafts);
 $('videoTitle').addEventListener('input', () => { if (!$('draftBar').hidden) renderDrafts(); });
 async function switchDraft(i) {
   if (previewing) return msg('還在讀取中，等一下再切換');
@@ -1848,6 +1876,7 @@ $('videoSaveBtn').onclick = async () => {
   } catch (e) { msg(e.message); }
   finally { $('videoSaveBtn').disabled = false; }
 };
+loadDrafts();
 // 從其他 APP「分享」過來時，網址會放在網址列參數裡
 (function handleShare() {
   const q = new URLSearchParams(location.search);
