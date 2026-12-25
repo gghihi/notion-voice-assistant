@@ -39,6 +39,7 @@
       <button class="tab on" data-tab="plan">✅ 任務庫</button>
       <button class="tab" data-tab="video">📚 知識庫</button>
       <button class="tab" data-tab="org">🗂️ 整理庫</button>
+      <button class="tab" data-tab="cal">📅 日曆庫</button>
     </div>
 
     <div id="tab-note" hidden>
@@ -113,6 +114,19 @@
       </div>
       <p class="hint" id="orgHint">最近 7 天存進知識庫的內容。🔴 還沒整理＝還沒在 APP 寫過筆記；🟡 整理中＝寫過筆記並存起來（或手動按整理中）；🟢 已完成＝打勾 Done、觀看性質是完成，或按「存起來並完成」。每天在設定的時間（預設晚上 10 點）提醒你沒整理完的。7 天後從這裡消失，Notion 裡照樣保留。</p>
       <div id="orgList"></div>
+    </div>
+
+    <div id="tab-cal" hidden>
+      <div class="cal-bar">
+        <button type="button" class="cal-today" id="calToday">今天</button>
+        <button type="button" class="cal-nav" id="calPrev" aria-label="上一個">‹</button>
+        <button type="button" class="cal-nav" id="calNext" aria-label="下一個">›</button>
+        <h2 id="calTitle"></h2>
+        <div class="kind-seg cal-views" id="calViews"><button type="button" class="segb on" data-view="month">月</button><button type="button" class="segb" data-view="week">週</button><button type="button" class="segb" data-view="day">日</button></div>
+      </div>
+      <p class="hint" id="calStatus"></p>
+      <div id="calBody"></div>
+      <p class="hint">資料來自 Notion 的「所有任務清單」（行事曆頁面「所有任務」日曆用的同一份），只讀取、不會改動。點日期看當天事項，點事項可打開 Notion。</p>
     </div>
 
   </section>
@@ -256,5 +270,6 @@
 <script src="fields.js"></script>
 <script src="app.js"></script>
 <script src="guide.js"></script>
+<script src="calendar.js"></script>
 </body>
 </html>

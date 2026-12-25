@@ -1,0 +1,126 @@
+// 日曆庫（唯讀）：仿 Google 日曆的月／週／日檢視，資料來自 Notion 任務庫（所有任務清單）的「日期」欄位。
+// 只讀取，不會新增、修改或刪除 Notion 裡的任何東西。用到 app.js 的 $、api、msg、getToken。
+(() => {
+  const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+  const DAY = 86400000;
+  const ymdOf = (t) => new Date(t).toISOString().slice(0, 10);
+  const add = (ymd, n) => ymdOf(Date.parse(ymd + 'T00:00:00Z') + n * DAY);
+  const dow = (ymd) => new Date(ymd + 'T00:00:00Z').getUTCDay();
+  const todayYmd = () => ymdOf(Date.now() + 8 * 3600000); // 台灣的今天
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  let view = 'month';           // month | week | day
+  let anchor = todayYmd();      // 目前看的那一天
+  let picked = todayYmd();      // 點選的日期（月檢視下方顯示當天清單）
+  const cache = new Map();      // 'from|to' -> events
+  let seq = 0;
+
+  const monthStart = (ymd) => ymd.slice(0, 8) + '01';
+  function range() {
+    if (view === 'day') return [anchor, anchor];
+    if (view === 'week') { const s = add(anchor, -dow(anchor)); return [s, add(s, 6)]; }
+    const first = monthStart(anchor); const s = add(first, -dow(first));
+    const next = add(first, 32).slice(0, 8) + '01'; const last = add(next, -1);
+    return [s, add(last, 6 - dow(last))]; // 月曆格涵蓋的第一天到最後一天
+  }
+  function title() {
+    const y = anchor.slice(0, 4), m = Number(anchor.slice(5, 7));
+    if (view === 'month') return `${y}年${m}月`;
+    if (view === 'day') return `${y}年${m}月${Number(anchor.slice(8))}日（${WEEK[dow(anchor)]}）`;
+    const [s, e] = range();
+    return s.slice(0, 7) === e.slice(0, 7) ? `${y}年${m}月` : `${s.slice(0, 4)}年${Number(s.slice(5, 7))}月 – ${Number(e.slice(5, 7))}月`;
+  }
+
+  const covers = (ev, d) => ev.start.slice(0, 10) <= d && (ev.end || ev.start).slice(0, 10) >= d;
+  const timeOf = (ev) => (ev.allDay ? '' : ev.start.slice(11, 16));
+  function eventsOn(events, d) {
+    return events.filter((e) => covers(e, d)).sort((a, b) => (a.allDay === b.allDay ? (a.start < b.start ? -1 : 1) : a.allDay ? -1 : 1));
+  }
+  const kindClass = (k) => (k === '關鍵' ? 'k-key' : k === '工作' ? 'k-work' : k === '個人' ? 'k-me' : 'k-none');
+
+  function chip(ev) {
+    const t = timeOf(ev);
+    return `<span class="cal-ev ${kindClass(ev.kind)}${ev.done ? ' done' : ''}">${t ? `<i>${t}</i> ` : ''}${esc(ev.title)}</span>`;
+  }
+
+  function dayList(events, d) {
+    const list = eventsOn(events, d);
+    const [, m, dd] = d.split('-');
+    let h = `<div class="cal-daylist"><h3>${Number(m)}月${Number(dd)}日（${WEEK[dow(d)]}）${d === todayYmd() ? ' · 今天' : ''}</h3>`;
+    if (!list.length) h += '<p class="hint">這天沒有事項</p>';
+    for (const ev of list) {
+      const span = ev.end ? `${ev.start.slice(5, 10).replace('-', '/')} – ${ev.end.slice(5, 10).replace('-', '/')}` : '';
+      const when = ev.allDay ? (span || '整天') : timeOf(ev) + (ev.end ? ` – ${ev.end.slice(11, 16) || ev.end.slice(5, 10)}` : '');
+      const open = /^https:\/\/(www\.|app\.)?notion\.(so|com)\//.test(ev.url) ? ` href="${esc(ev.url)}" target="_blank" rel="noopener"` : '';
+      h += `<a class="cal-item ${kindClass(ev.kind)}${ev.done ? ' done' : ''}"${open}><span class="cal-when">${esc(when)}</span><span class="cal-name">${esc(ev.title)}</span>${ev.kind ? `<span class="cal-kind">${esc(ev.kind)}</span>` : ''}${ev.done ? '<span class="cal-kind">✓ 已完成</span>' : ''}</a>`;
+    }
+    return h + '</div>';
+  }
+
+  function paint(events) {
+    const today = todayYmd();
+    const [s, e] = range();
+    const host = $('calBody');
+    $('calTitle').textContent = title();
+    document.querySelectorAll('#calViews .segb').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+    if (view === 'month') {
+      let h = '<div class="cal-grid cal-head">' + WEEK.map((w, i) => `<div class="${i === 0 ? 'sun' : ''}">${w}</div>`).join('') + '</div><div class="cal-grid cal-cells">';
+      const curMonth = anchor.slice(0, 7);
+      for (let d = s; d <= e; d = add(d, 1)) {
+        const list = eventsOn(events, d);
+        const cls = ['cal-cell'];
+        if (d.slice(0, 7) !== curMonth) cls.push('dim');
+        if (d === picked) cls.push('picked');
+        h += `<button type="button" class="${cls.join(' ')}" data-d="${d}"><span class="cal-num${d === today ? ' today' : ''}">${Number(d.slice(8))}</span>`;
+        h += list.slice(0, 3).map(chip).join('');
+        if (list.length > 3) h += `<span class="cal-more">+${list.length - 3}</span>`;
+        h += '</button>';
+      }
+      host.innerHTML = h + '</div>' + dayList(events, picked);
+      host.querySelectorAll('.cal-cell').forEach((b) => { b.onclick = () => { picked = b.dataset.d; paint(events); }; });
+    } else {
+      let h = '';
+      for (let d = s; d <= e; d = add(d, 1)) {
+        if (view === 'week') h += `<div class="cal-weekday${d === today ? ' is-today' : ''}"><span class="cal-num${d === today ? ' today' : ''}">${Number(d.slice(8))}</span><b>週${WEEK[dow(d)]}</b></div>`;
+        h += dayList(events, d).replace(/<h3>.*?<\/h3>/, '');
+      }
+      host.innerHTML = h;
+    }
+  }
+
+  async function load() {
+    const [s, e] = range();
+    const key = s + '|' + e;
+    paint(cache.get(key) || []);
+    if (cache.has(key) && Date.now() - cache.get(key + 't') < 60000) return;
+    const mine = ++seq;
+    $('calStatus').textContent = '讀取中…';
+    try {
+      const { events } = await api(`/api/calendar?from=${s}&to=${e}`);
+      cache.set(key, events); cache.set(key + 't', Date.now());
+      if (mine !== seq) return;
+      $('calStatus').textContent = '';
+      paint(events);
+    } catch (err) {
+      if (mine !== seq) return;
+      $('calStatus').textContent = '';
+      msg(err.message);
+    }
+  }
+
+  function move(n) {
+    if (view === 'month') { const [y, m] = anchor.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + n, 1)); anchor = ymdOf(t); picked = anchor; }
+    else anchor = add(anchor, view === 'week' ? 7 * n : n);
+    load();
+  }
+  $('calPrev').onclick = () => move(-1);
+  $('calNext').onclick = () => move(1);
+  $('calToday').onclick = () => { anchor = todayYmd(); picked = anchor; load(); };
+  document.querySelectorAll('#calViews .segb').forEach((b) => { b.onclick = () => { view = b.dataset.view; if (view !== 'month') anchor = picked; load(); }; });
+  // 左右滑動換月（手機）
+  let tx = null;
+  $('calBody').addEventListener('touchstart', (e) => { tx = e.touches[0].clientX; }, { passive: true });
+  $('calBody').addEventListener('touchend', (e) => { if (tx == null) return; const dx = e.changedTouches[0].clientX - tx; tx = null; if (Math.abs(dx) > 70) move(dx < 0 ? 1 : -1); });
+
+  window.calShow = () => { if (getToken()) load(); };
+})();

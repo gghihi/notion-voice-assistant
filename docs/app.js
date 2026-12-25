@@ -1454,7 +1454,9 @@ document.querySelectorAll('.tab').forEach((t) => {
     $('tab-plan').hidden = t.dataset.tab !== 'plan';
     $('tab-video').hidden = t.dataset.tab !== 'video';
     $('tab-org').hidden = t.dataset.tab !== 'org';
+    $('tab-cal').hidden = t.dataset.tab !== 'cal';
     if (t.dataset.tab === 'org') loadOrganize();
+    if (t.dataset.tab === 'cal') window.calShow?.();
     msg('');
   };
 });
