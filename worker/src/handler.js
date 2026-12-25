@@ -7,6 +7,7 @@ import { lookupBook, lookupBookUrl, buildBookPage, fetchCover } from './book.js'
 import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, detectSite, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
+import { listCalendar } from './calendar.js';
 import { parseWhen, twIso, taskDate } from './when.js';
 export { taskDate };
 import { fillGuide, createTasks, aiGoals, aiOutcome, aiPlan, aiTasks } from './guide.js';
@@ -160,6 +161,12 @@ export default {
           if (e.kind) return json({ props: {}, notice: aiNotice(e) }, 200, h);
           throw e;
         }
+      }
+      if (url.pathname === '/api/calendar' && req.method === 'GET') {
+        // 日曆庫（唯讀）：回傳 from～to 之間任務庫的事項
+        const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to || Date.parse(to) - Date.parse(from) > 120 * 86400000) return json({ error: '日期範圍不對' }, 400, h);
+        return json({ events: await listCalendar(env, from, to) }, 200, h);
       }
       if (url.pathname === '/api/organize' && req.method === 'GET') {
         const kind = url.searchParams.get('kind');

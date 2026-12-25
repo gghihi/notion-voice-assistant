@@ -1,0 +1,65 @@
+// 日曆庫（唯讀）：讀「所有任務清單」（任務庫，也就是 Notion「行事曆」頁面日曆檢視用的資料庫）的「日期」欄位。
+// 這裡只做查詢，不會寫入、修改或刪除 Notion 裡的任何東西。
+import { call } from './notion.js';
+
+const DATE_PROP = '日期';
+const DAY = 86400000;
+const isYmd = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+// 把 Notion 的日期字串轉成台灣時間：整天的回 YYYY-MM-DD，有時間的回 YYYY-MM-DDTHH:MM
+export function twLocal(s) {
+  if (typeof s !== 'string' || !s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return null;
+  return new Date(t + 8 * 3600000).toISOString().slice(0, 16);
+}
+
+const addDays = (ymd, n) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
+
+// 把一筆 Notion 任務頁整理成日曆要的格式；沒有日期的回 null
+export function toEvent(page) {
+  const p = page?.properties || {};
+  const d = p[DATE_PROP]?.date;
+  const start = twLocal(d?.start);
+  if (!start) return null;
+  let end = twLocal(d.end);
+  if (end && end < start) end = null;
+  const title = (p['任務內容']?.title || []).map((t) => t.plain_text).join('') || '（無標題）';
+  return {
+    id: page.id, title, url: page.url || '',
+    start, end, allDay: !start.includes('T'),
+    done: p['已完成']?.checkbox === true,
+    kind: p['行動種類']?.select?.name || '',
+  };
+}
+
+// 事項有沒有碰到 from～to（含）這段日子（日期以台灣時間算）
+export function overlaps(ev, from, to) {
+  const s = ev.start.slice(0, 10);
+  const e = (ev.end || ev.start).slice(0, 10);
+  return s <= to && e >= from;
+}
+
+/** 讀 from～to（YYYY-MM-DD，含）之間的事項。跨很多天的任務只要有一天落在範圍內就算 */
+export async function listCalendar(env, from, to) {
+  if (!env.TASKS_DS) throw new Error('任務庫還沒設定');
+  if (!isYmd(from) || !isYmd(to) || from > to) throw new Error('日期範圍不對');
+  // 範圍外 62 天內開始、拖到範圍內的長任務也要抓到（Notion 只能用開始日期篩選）
+  const lo = addDays(from, -62), hi = addDays(to, 1);
+  const out = [];
+  let cursor;
+  for (let i = 0; i < 6; i++) { // 最多讀 600 筆
+    const body = {
+      page_size: 100,
+      filter: { and: [{ property: DATE_PROP, date: { on_or_after: lo } }, { property: DATE_PROP, date: { on_or_before: hi } }] },
+      sorts: [{ property: DATE_PROP, direction: 'ascending' }],
+    };
+    if (cursor) body.start_cursor = cursor;
+    const r = await call(env, '/data_sources/' + env.TASKS_DS + '/query', 'POST', body);
+    for (const pg of r.results || []) { const ev = toEvent(pg); if (ev && overlaps(ev, from, to)) out.push(ev); }
+    if (!r.has_more) break;
+    cursor = r.next_cursor;
+  }
+  return out;
+}
