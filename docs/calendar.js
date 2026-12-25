@@ -1,5 +1,5 @@
-// 日曆庫（唯讀）：仿 Google 日曆的月／週／日檢視，資料來自 Notion 任務庫（所有任務清單）的「日期」欄位。
-// 只讀取，不會新增、修改或刪除 Notion 裡的任何東西。用到 app.js 的 $、api、msg、getToken。
+// 日曆庫：仿 Google 日曆的月／週／日檢視，資料來自 Notion 任務庫（所有任務清單）的「日期」欄位。
+// 讀取為主；唯一會寫入的是勾選方框：只改該任務的「已完成」欄位（POST /api/calendar/done）。用到 app.js 的 $、api、msg、getToken。
 (() => {
   const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
   const DAY = 86400000;
@@ -12,6 +12,7 @@
   let view = 'month';           // month | week | day
   let anchor = todayYmd();      // 目前看的那一天
   let picked = todayYmd();      // 點選的日期（月檢視下方顯示當天清單）
+  const kept = new Set();       // 這次剛勾完成的任務：先留在畫面上（劃掉），按錯還能取消勾選
   const cache = new Map();      // 'from|to' -> events
   let seq = 0;
 
@@ -35,7 +36,7 @@
   const timeOf = (ev) => (ev.allDay ? '' : ev.start.slice(11, 16));
   function eventsOn(events, d) {
     // 已完成的任務不顯示在日曆上（只看還沒做的）
-    return events.filter((e) => !e.done && covers(e, d)).sort((a, b) => (a.allDay === b.allDay ? (a.start < b.start ? -1 : 1) : a.allDay ? -1 : 1));
+    return events.filter((e) => (!e.done || kept.has(e.id)) && covers(e, d)).sort((a, b) => (a.allDay === b.allDay ? (a.start < b.start ? -1 : 1) : a.allDay ? -1 : 1));
   }
   const kindClass = (k) => (k === '關鍵' ? 'k-key' : k === '工作' ? 'k-work' : k === '個人' ? 'k-me' : 'k-none');
 
@@ -53,7 +54,8 @@
       const span = ev.end ? `${ev.start.slice(5, 10).replace('-', '/')} – ${ev.end.slice(5, 10).replace('-', '/')}` : '';
       const when = ev.allDay ? (span || '整天') : timeOf(ev) + (ev.end ? ` – ${ev.end.slice(11, 16) || ev.end.slice(5, 10)}` : '');
       const open = /^https:\/\/(www\.|app\.)?notion\.(so|com)\//.test(ev.url) ? ` href="${esc(ev.url)}" target="_blank" rel="noopener"` : '';
-      h += `<a class="cal-item ${kindClass(ev.kind)}${ev.done ? ' done' : ''}"${open}><span class="cal-when">${esc(when)}</span><span class="cal-name">${esc(ev.title)}</span>${ev.kind ? `<span class="cal-kind">${esc(ev.kind)}</span>` : ''}${ev.done ? '<span class="cal-kind">✓ 已完成</span>' : ''}</a>`;
+      const box = `<button type="button" class="cal-check${ev.done ? ' on' : ''}" data-id="${esc(ev.id)}" aria-label="${ev.done ? '取消完成' : '標示完成'}">${ev.done ? '✓' : ''}</button>`;
+      h += `<div class="cal-row">${box}<a class="cal-item ${kindClass(ev.kind)}${ev.done ? ' done' : ''}"${open}><span class="cal-when">${esc(when)}</span><span class="cal-name">${esc(ev.title)}</span>${ev.kind ? `<span class="cal-kind">${esc(ev.kind)}</span>` : ''}${ev.done ? '<span class="cal-kind">✓ 已完成</span>' : ''}</a></div>`;
     }
     return h + '</div>';
   }
@@ -108,6 +110,27 @@
       msg(err.message);
     }
   }
+
+  // 勾選／取消勾選：先在畫面上改，再通知後端寫進 Notion 的「已完成」；失敗就改回來
+  const busy = new Set();
+  async function toggle(id) {
+    if (busy.has(id)) return;
+    const evs = [...cache.values()].filter(Array.isArray).flatMap((l) => l.filter((e) => e.id === id));
+    if (!evs.length) return;
+    const done = !evs[0].done;
+    const set = (v) => evs.forEach((e) => { e.done = v; });
+    busy.add(id); set(done);
+    if (done) kept.add(id);
+    const [s, e] = range(); paint(cache.get(s + '|' + e) || []);
+    try { await api('/api/calendar/done', { id, done }); }
+    catch (err) { set(!done); if (done) kept.delete(id); msg(err.message); }
+    busy.delete(id);
+    paint(cache.get(s + '|' + e) || []);
+  }
+  $('calBody').addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('.cal-check');
+    if (b) { ev.preventDefault(); toggle(b.dataset.id); }
+  });
 
   function move(n) {
     if (view === 'month') { const [y, m] = anchor.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + n, 1)); anchor = ymdOf(t); picked = anchor; }

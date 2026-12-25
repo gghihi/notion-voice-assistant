@@ -7,7 +7,7 @@ import { lookupBook, lookupBookUrl, buildBookPage, fetchCover } from './book.js'
 import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, detectSite, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
-import { listCalendar } from './calendar.js';
+import { listCalendar, setTaskDone } from './calendar.js';
 import { parseWhen, twIso, taskDate } from './when.js';
 export { taskDate };
 import { fillGuide, createTasks, aiGoals, aiOutcome, aiPlan, aiTasks } from './guide.js';
@@ -167,6 +167,12 @@ export default {
         const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
         if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to || Date.parse(to) - Date.parse(from) > 120 * 86400000) return json({ error: '日期範圍不對' }, 400, h);
         return json({ events: await listCalendar(env, from, to) }, 200, h);
+      }
+      if (url.pathname === '/api/calendar/done' && req.method === 'POST') {
+        // 在日曆勾選／取消勾選任務：只改任務庫那一筆的「已完成」
+        const body = await readJson(req);
+        try { return json(await setTaskDone(env, body?.id, body?.done), 200, h); }
+        catch (e) { if (e.status) throw e; return json({ error: e.message }, 400, h); }
       }
       if (url.pathname === '/api/organize' && req.method === 'GET') {
         const kind = url.searchParams.get('kind');

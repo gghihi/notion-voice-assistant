@@ -1,6 +1,6 @@
 // 日曆庫（唯讀）：讀「所有任務清單」（任務庫，也就是 Notion「行事曆」頁面日曆檢視用的資料庫）的「日期」欄位。
 // 這裡只做查詢，不會寫入、修改或刪除 Notion 裡的任何東西。
-import { call } from './notion.js';
+import { call, getPage, updatePageProps } from './notion.js';
 
 const DATE_PROP = '日期';
 const DAY = 86400000;
@@ -62,4 +62,21 @@ export async function listCalendar(env, from, to) {
     cursor = r.next_cursor;
   }
   return out;
+}
+
+// 這一頁真的是任務庫裡的任務嗎（只准改任務庫的頁面，其他頁面一律拒絕）
+export function isTaskPage(page, ds) {
+  const norm = (s) => String(s || '').replace(/-/g, '').toLowerCase();
+  const pid = page?.parent?.data_source_id;
+  return !!ds && !!pid && norm(pid) === norm(ds) && page.in_trash !== true && page.archived !== true;
+}
+
+/** 勾選／取消勾選一筆任務的「已完成」，只動這一個欄位。頁面不在任務庫就拋錯 */
+export async function setTaskDone(env, id, done) {
+  if (!env.TASKS_DS) throw new Error('任務庫還沒設定');
+  if (typeof id !== 'string' || !/^[0-9a-f-]{32,36}$/i.test(id) || typeof done !== 'boolean') throw new Error('資料不完整');
+  const page = await getPage(env, id);
+  if (!isTaskPage(page, env.TASKS_DS)) throw new Error('這不是任務庫裡的任務');
+  await updatePageProps(env, id, { 已完成: { checkbox: done } });
+  return { id, done };
 }
