@@ -34,7 +34,8 @@
   const covers = (ev, d) => ev.start.slice(0, 10) <= d && (ev.end || ev.start).slice(0, 10) >= d;
   const timeOf = (ev) => (ev.allDay ? '' : ev.start.slice(11, 16));
   function eventsOn(events, d) {
-    return events.filter((e) => covers(e, d)).sort((a, b) => (a.allDay === b.allDay ? (a.start < b.start ? -1 : 1) : a.allDay ? -1 : 1));
+    // 已完成的任務不顯示在日曆上（只看還沒做的）
+    return events.filter((e) => !e.done && covers(e, d)).sort((a, b) => (a.allDay === b.allDay ? (a.start < b.start ? -1 : 1) : a.allDay ? -1 : 1));
   }
   const kindClass = (k) => (k === '關鍵' ? 'k-key' : k === '工作' ? 'k-work' : k === '個人' ? 'k-me' : 'k-none');
 
