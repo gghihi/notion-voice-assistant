@@ -565,7 +565,12 @@ body[data-tab="cal"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 
 .cal-row { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
 .cal-row .cal-item { flex:1 1 auto; min-width:0; margin-bottom:0; }
-#app #tab-cal .cal-check { flex:0 0 auto; width:30px; height:30px; padding:0; border:2px solid var(--ink); border-radius:8px; background:var(--paper); color:#fff; font-size:18px; font-weight:900; line-height:1; box-shadow:none; transform:none; display:grid; place-items:center; }
-#app #tab-cal .cal-check.on { background:var(--c-green); }
+/* 點擊範圍 44px（手機好按）；畫出來的方框仍是 28px，放在按鈕中央 */
+#app #tab-cal .cal-check { position:relative; flex:0 0 auto; width:44px; height:44px; padding:0; border:0; border-radius:12px; background:transparent; color:#fff; font-size:18px; font-weight:900; line-height:1; box-shadow:none; transform:none; display:grid; place-items:center; }
+#app #tab-cal .cal-check::before { content:''; position:absolute; inset:8px; border:2px solid var(--ink); border-radius:8px; background:var(--paper); }
+#app #tab-cal .cal-check::after { content:'✓'; position:relative; z-index:1; visibility:hidden; }
+#app #tab-cal .cal-check.on::before { background:var(--c-green); }
+#app #tab-cal .cal-check.on::after { visibility:visible; }
+#app #tab-cal .cal-check:hover { background:transparent; box-shadow:none; }
 #app #tab-cal .cal-check:active { transform:none; box-shadow:none; }
 .cal-item.done .cal-name { text-decoration:line-through; opacity:.6; }

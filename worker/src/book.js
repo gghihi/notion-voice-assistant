@@ -1,4 +1,5 @@
 // 書：用 Google Books（免費、不用金鑰）查書名、作者、出版日期、封面
+import { fetchChecked } from './video.js'; // 網路書店頁面與封面也走同一套轉址檢查（每一跳都檢查網址）
 export async function lookupBook(q, fetchImpl = fetch) {
   const query = String(q || '').trim().slice(0, 200);
   if (!query) return null;
@@ -53,7 +54,7 @@ export async function lookupBookUrl(url, fetchImpl = fetch) {
   const store = bookStoreOf(url);
   let html = '';
   try {
-    const r = await fetchImpl(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; notion-voice-assistant)', 'Accept-Language': 'zh-TW,zh;q=0.9' }, redirect: 'follow' });
+    const { r } = await fetchChecked(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; notion-voice-assistant)', 'Accept-Language': 'zh-TW,zh;q=0.9' } }, fetchImpl);
     if (r.ok) html = (await r.text()).slice(0, 1500000);
   } catch {}
   const desc = metaOf(html, 'description') || metaOf(html, 'og:description');
@@ -79,7 +80,7 @@ export async function lookupBookUrl(url, fetchImpl = fetch) {
 export async function fetchCover(url, fetchImpl = fetch) {
   if (!/^https:\/\//.test(url || '')) return null;
   try {
-    const r = await fetchImpl(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; notion-voice-assistant)', Accept: 'image/*' } });
+    const { r } = await fetchChecked(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; notion-voice-assistant)', Accept: 'image/*' } }, fetchImpl);
     const type = (r.headers?.get?.('Content-Type') || '').split(';')[0];
     if (!r.ok || !/^image\/(jpeg|png|webp|gif)$/.test(type)) return null;
     const buf = new Uint8Array(await r.arrayBuffer());

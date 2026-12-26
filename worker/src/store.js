@@ -6,6 +6,7 @@ import { addOrganize, listOrganize, getOrganize, withStatus, nextTenPm, digestMe
 import { addSaved, listSaved, removeSaved, getSaved, removeSavedByUrl } from './board.js';
 import { runJob, jobErrorText, notifyJob, JOB_KEEP } from './jobs.js';
 import { saveSubscription, addReminder, pushAll, pushTo, runDueReminders, nextReminderAt } from './reminders.js';
+import { loginGuard } from './loginguard.js';
 
 // 把 Durable Object 的 SQL 包成和 D1 一樣的用法，讓 reminders.js 兩邊共用
 function d1Like(sql) {
@@ -33,6 +34,10 @@ export class Store extends DurableObject {
     }
     this.e = { ...env, DB: d1Like(this.sql) };
   }
+  // ── 登入防護：按來源（IP，IPv6 取 /64）分開計數，見 loginguard.js ──
+  async loginGate(key, now = Date.now()) { return loginGuard(this.ctx.storage).gate(key, now); }
+  async loginFailed(key, now = Date.now()) { return loginGuard(this.ctx.storage).failed(key, now); }
+  async loginOk(key) { return loginGuard(this.ctx.storage).ok(key); }
   // 鬧鐘設在「下一個提醒」和「下一個晚上 10 點整理提醒」比較早的那個
   async reschedule() {
     let digestAt = await this.ctx.storage.get('digestAt');

@@ -14,7 +14,7 @@ GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 AI_ENABLED = "1"
 AI_SIMULATE_QUOTA = "0"
 
-# 登入防暴力破解：同一個來源每分鐘最多試 5 次密碼（Cloudflare 免費功能）
+# 登入防暴力破解：同一個來源（IPv6 取 /64）每分鐘最多試 5 次密碼（Cloudflare 免費功能）；失敗鎖定見 src/loginguard.js
 [[ratelimits]]
 name = "LOGIN_LIMITER"
 namespace_id = "1001"

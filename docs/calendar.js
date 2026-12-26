@@ -54,7 +54,7 @@
       const span = ev.end ? `${ev.start.slice(5, 10).replace('-', '/')} – ${ev.end.slice(5, 10).replace('-', '/')}` : '';
       const when = ev.allDay ? (span || '整天') : timeOf(ev) + (ev.end ? ` – ${ev.end.slice(11, 16) || ev.end.slice(5, 10)}` : '');
       const open = /^https:\/\/(www\.|app\.)?notion\.(so|com)\//.test(ev.url) ? ` href="${esc(ev.url)}" target="_blank" rel="noopener"` : '';
-      const box = `<button type="button" class="cal-check${ev.done ? ' on' : ''}" data-id="${esc(ev.id)}" aria-label="${ev.done ? '取消完成' : '標示完成'}">${ev.done ? '✓' : ''}</button>`;
+      const box = `<button type="button" class="cal-check${ev.done ? ' on' : ''}" data-id="${esc(ev.id)}" aria-label="${ev.done ? '取消完成' : '標示完成'}"></button>`;
       h += `<div class="cal-row">${box}<a class="cal-item ${kindClass(ev.kind)}${ev.done ? ' done' : ''}"${open}><span class="cal-when">${esc(when)}</span><span class="cal-name">${esc(ev.title)}</span>${ev.kind ? `<span class="cal-kind">${esc(ev.kind)}</span>` : ''}${ev.done ? '<span class="cal-kind">✓ 已完成</span>' : ''}</a></div>`;
     }
     return h + '</div>';

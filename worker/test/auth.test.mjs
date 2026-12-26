@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { checkPassword, issueToken, verifyToken } from '../src/auth.js';
 import { paragraphs, noteTitle } from '../src/notion.js';
 import worker from '../src/handler.js';
+import { lockState, recordFail } from '../src/loginguard.js';
 
 const env = { APP_PASSWORD: 'right-pw', SESSION_SECRET: 's3cret', ALLOWED_ORIGIN: 'https://gghihi.github.io' };
 
@@ -32,9 +33,13 @@ test('沒通行證不能存筆記', async () => {
 });
 
 test('登入流程', async () => {
-  const bad = await worker.fetch(new Request('https://w/api/login', { method: 'POST', headers: { Origin: env.ALLOWED_ORIGIN }, body: '{"password":"no"}' }), env);
+  // 登入需要來源限速與按來源計數（正式環境由 wrangler.toml 和 Durable Object 提供），這裡用假的代替（不分來源，足夠測流程）
+  let failState = null;
+  const fakeStore = { loginGate: async () => lockState(failState), loginFailed: async () => { failState = recordFail(failState); return lockState(failState); }, loginOk: async () => { failState = null; } };
+  const loginEnv = { ...env, LOGIN_LIMITER: { limit: async () => ({ success: true }) }, STORE: { idFromName: () => 'x', get: () => fakeStore } };
+  const bad = await worker.fetch(new Request('https://w/api/login', { method: 'POST', headers: { Origin: env.ALLOWED_ORIGIN }, body: '{"password":"no"}' }), loginEnv);
   assert.equal(bad.status, 401);
-  const ok = await worker.fetch(new Request('https://w/api/login', { method: 'POST', headers: { Origin: env.ALLOWED_ORIGIN }, body: '{"password":"right-pw"}' }), env);
+  const ok = await worker.fetch(new Request('https://w/api/login', { method: 'POST', headers: { Origin: env.ALLOWED_ORIGIN }, body: '{"password":"right-pw"}' }), loginEnv);
   assert.equal(ok.status, 200);
   assert.ok((await ok.json()).token);
 });

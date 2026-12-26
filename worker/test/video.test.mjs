@@ -74,7 +74,8 @@ import { resolveShare } from '../src/video.js';
 test('Threads 分享短網址 → 真正的貼文網址', async () => {
   const v = detect('https://www.threads.com/share/BAYpkSHskC');
   assert.equal(v.share, true);
-  const viaRedirect = await resolveShare(v, async () => ({ url: 'https://www.threads.com/@be.ai.curator/post/DAbc123', text: async () => '' }));
+  let hop = 0; // 第一跳轉到真正的貼文，第二跳回頁面
+  const viaRedirect = await resolveShare(v, async () => (hop++ === 0 ? { status: 302, ok: false, headers: new Map([['location', 'https://www.threads.com/@be.ai.curator/post/DAbc123']]), text: async () => '' } : { status: 200, ok: true, headers: new Map(), text: async () => '' }));
   assert.equal(viaRedirect.url, 'https://www.threads.com/@be.ai.curator/post/DAbc123');
   const viaMeta = await resolveShare(v, async () => ({ url: v.url, text: async () => '<meta property="og:url" content="https://www.threads.net/@someone/post/XYZ9">' }));
   assert.equal(viaMeta.url, 'https://www.threads.com/@someone/post/XYZ9');
@@ -135,4 +136,43 @@ test('Threads：主頁沒有內文就改讀嵌入頁', async () => {
 test('Threads：圖片貼文沒有文字，標題帶作者', async () => {
   const info = await fetchInfo(detect('https://www.threads.com/@yangmicky/post/Dg630I6E2jh'), async () => ({ ok: true, text: async () => '<meta property="og:title" content="Threads">' }));
   assert.equal(info.title, 'yangmicky 的 Threads 貼文');
+});
+
+import { fetchChecked, MAX_REDIRECTS } from '../src/video.js';
+// 假的 fetch：照 chain 的順序回應；每一跳是 3xx 就帶 location，最後一跳是 200 頁面
+function hopFetch(chain, calls = []) {
+  return async (u, init) => {
+    calls.push({ u, redirect: init?.redirect });
+    const step = chain.shift();
+    if (!step) throw new Error('unexpected extra fetch');
+    if (step.status) return { status: step.status, ok: false, headers: new Map([['location', step.location]]), text: async () => '' };
+    return { status: 200, ok: true, headers: new Map(), text: async () => step.html };
+  };
+}
+test('轉址：手動跟，最多 3 跳，每一跳都用 manual 抓', async () => {
+  const calls = [];
+  const chain = [{ status: 301, location: 'https://a.example.com/1' }, { status: 302, location: '/2' }, { status: 308, location: 'https://b.example.org/final' }, { html: 'OK' }];
+  const { r, url } = await fetchChecked('https://start.example.com/', { headers: {} }, hopFetch(chain, calls));
+  assert.equal(await r.text(), 'OK');
+  assert.equal(url, 'https://b.example.org/final');
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every((c) => c.redirect === 'manual'));
+});
+test('轉址超過 3 跳就停', async () => {
+  const chain = Array.from({ length: MAX_REDIRECTS + 1 }, (_, i) => ({ status: 301, location: `https://h${i}.example.com/` }));
+  chain.push({ html: 'never' });
+  await assert.rejects(fetchChecked('https://start.example.com/', {}, hopFetch(chain)), /too_many_redirects/);
+});
+test('轉址到本機、IP、內部網路、非網頁協定一律拒絕', async () => {
+  for (const bad of ['http://localhost/admin', 'http://127.0.0.1/', 'http://169.254.169.254/latest', 'http://printer.local/', 'http://[::1]/', 'file:///etc/passwd', 'https://user:pw@x.example.com/']) {
+    const chain = [{ status: 302, location: bad }, { html: 'should not reach' }];
+    await assert.rejects(fetchChecked('https://start.example.com/', {}, hopFetch(chain)), /unsafe_url/, bad);
+  }
+});
+test('網站抓取：轉址到內部網址就留空，不去抓', async () => {
+  const seen = [];
+  const f = async (u) => { seen.push(u); return u.startsWith('https://site.example.com') ? { status: 302, ok: false, headers: new Map([['location', 'http://192.168.1.1/']]), text: async () => '' } : { ok: false, status: 500 }; };
+  const info = await fetchInfo(detectSite('https://site.example.com/a'), f);
+  assert.equal(info.title, null);
+  assert.ok(!seen.some((u) => u.includes('192.168')));
 });

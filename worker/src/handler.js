@@ -1,5 +1,6 @@
 // 後端入口：只開放少數幾個網址，每個（除了登入）都要有效通行證。
 import { checkPassword, issueToken, verifyToken } from './auth.js';
+import { sourceKey } from './loginguard.js';
 import { checkDataSources, createNote, createTask, createPage, listTemplates, createPageWithTemplate, getDataSource, searchPages, getPage, pageTitle, pageIdFromUrl, trashPage, updatePageProps, appendBlocks, paragraphs, uploadImage, listChildren, insertAfter, outlineOf, sectionEnd, sectionAnchor, itemBlocks, getBlock } from './notion.js';
 import { DBS, describe, toNotionProps, fromNotionProps } from './fields.js';
 import { STATUS_TO_NOTION, patchFor, kindOfDb, KINDS as ORG_KINDS } from './organize.js';
@@ -8,6 +9,7 @@ import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, detectSite, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { listCalendar, setTaskDone } from './calendar.js';
+import { officeDone } from './office.js';
 import { parseWhen, twIso, taskDate } from './when.js';
 export { taskDate };
 import { fillGuide, createTasks, aiGoals, aiOutcome, aiPlan, aiTasks } from './guide.js';
@@ -70,6 +72,8 @@ const TPL_HINT = {
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    // 辦公室打勾：自己處理來源與金鑰（不回 CORS），必須放在來源檢查之前
+    if (url.pathname === '/api/office/done') return officeDone(req, env);
     const origin = req.headers.get('Origin');
     const h = cors(env, origin);
     if (req.method === 'OPTIONS') return new Response(null, { status: h['Access-Control-Allow-Origin'] ? 204 : 403, headers: h });
@@ -78,13 +82,24 @@ export default {
 
     try {
       if (url.pathname === '/api/login' && req.method === 'POST') {
-        const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
-        if (env.LOGIN_LIMITER) {
-          const { success } = await env.LOGIN_LIMITER.limit({ key: ip });
-          if (!success) return json({ error: '嘗試太多次，請一分鐘後再試' }, 429, h);
-        }
+        // 沒有來源限速綁定就拒絕登入（不默默放行）；wrangler.toml 已設定，本機開發也會讀到
+        if (!env.LOGIN_LIMITER) return json({ error: '登入防護沒有設定（缺 LOGIN_LIMITER），暫時不能登入' }, 503, h);
+        // 來源鍵：IPv4 是位址本身，IPv6 取 /64（同一段網路換位址也算同一來源）；限速和鎖定都用同一把鑰匙
+        const src = sourceKey(req.headers.get('CF-Connecting-IP'));
+        const { success } = await env.LOGIN_LIMITER.limit({ key: src });
+        if (!success) return json({ error: '嘗試太多次，請一分鐘後再試' }, 429, h);
+        // 按來源計數：同一來源連續密碼錯誤多次，該來源暫時鎖定（連正確密碼也不收）；其他來源不受影響
+        // 回傳剩餘分鐘（畫面會顯示）；until 是解鎖時間（毫秒）
+        const lockedReply = (until) => json({ error: '密碼錯誤次數太多，已暫時鎖定登入，約 ' + Math.max(1, Math.ceil((until - Date.now()) / 60000)) + ' 分鐘後再試', until, retryMinutes: Math.max(1, Math.ceil((until - Date.now()) / 60000)) }, 429, h);
+        const gate = await store(env).loginGate(src);
+        if (gate.locked) return lockedReply(gate.until);
         const body = await readJson(req);
-        if (!(await checkPassword(env, body?.password))) return json({ error: '密碼不對' }, 401, h);
+        if (!(await checkPassword(env, body?.password))) {
+          const after = await store(env).loginFailed(src);
+          if (after.locked) return lockedReply(after.until);
+          return json({ error: '密碼不對' }, 401, h);
+        }
+        await store(env).loginOk(src);
         return json({ token: await issueToken(env) }, 200, h);
       }
 

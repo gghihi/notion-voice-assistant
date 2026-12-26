@@ -52,9 +52,35 @@ const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; notion-voice-assistant)', '
 const decode = (s) => s && s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 const meta = (html, prop) => decode((html.match(new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${prop}["'][^>]+content=["']([^"']*)`, 'i')) || [])[1] || null);
 
+// 轉址最多跟 3 跳；每一跳都重新檢查網址（只收 http(s)、不收本機、內部網路、IP 位址、帶帳密的網址）
+export const MAX_REDIRECTS = 3;
+export function safeFetchUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  const host = u.hostname.toLowerCase();
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return null;
+  if (!host.includes('.') || /^[\d.]+$/.test(host) || host.includes(':') || host.startsWith('[')) return null;
+  if (/(^|\.)(localhost|local|internal|lan|home|corp|test|invalid|example)$/.test(host)) return null;
+  return u;
+}
+
+/** 自己處理轉址（redirect: 'manual'），每一跳都檢查網址；回傳 { r, url }（url 是最後真正抓到的網址） */
+export async function fetchChecked(url, init, fetchImpl = fetch) {
+  let cur = url;
+  for (let hop = 0; ; hop++) {
+    const u = safeFetchUrl(cur);
+    if (!u) throw new Error('unsafe_url');
+    const r = await fetchImpl(u.toString(), { ...init, redirect: 'manual' });
+    const loc = r.status >= 300 && r.status < 400 ? r.headers?.get?.('location') : null;
+    if (!loc) return { r, url: u.toString() };
+    if (hop >= MAX_REDIRECTS) throw new Error('too_many_redirects');
+    cur = new URL(loc, u).toString();
+  }
+}
+
 async function getText(url, fetchImpl) {
   const ctl = AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined;
-  const r = await fetchImpl(url, { headers: UA, signal: ctl, redirect: 'follow' });
+  const { r } = await fetchChecked(url, { headers: UA, signal: ctl }, fetchImpl);
   if (!r.ok) throw new Error('http_' + r.status);
   return (await r.text()).slice(0, 1500000);
 }
@@ -63,8 +89,8 @@ async function getText(url, fetchImpl) {
 export async function resolveShare(v, fetchImpl = fetch) {
   if (!v?.share) return v;
   try {
-    const r = await fetchImpl(v.url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
-    const direct = detect(r.url || '');
+    const { r, url: finalUrl } = await fetchChecked(v.url, { headers: UA, signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined }, fetchImpl);
+    const direct = detect(finalUrl || '');
     if (direct && !direct.share) return direct;
     const html = (await r.text()).slice(0, 500000);
     const found = meta(html, 'og:url') || (html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)/i) || [])[1]

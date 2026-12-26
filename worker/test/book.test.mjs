@@ -55,3 +55,20 @@ test('新存的書一律「想看」（還沒寫筆記＝還沒整理），確�
   assert.equal(p.properties.觀看性質.select.name, '想看');
   assert.equal(p.properties.知識庫性質.select.name, '書');
 });
+
+test('書店頁面與封面也走轉址檢查：轉到內網就拒絕，不會去抓', async () => {
+  const calls = [];
+  const toInternal = async (u) => { calls.push(u); return { ok: false, status: 302, headers: { get: (k) => (k.toLowerCase() === 'location' ? 'http://192.168.1.1/admin' : null) }, text: async () => '' }; };
+  const b = await lookupBookUrl('https://www.books.com.tw/products/1', toInternal);
+  assert.match(b.error, /讀不到/);
+  assert.deepEqual(calls, ['https://www.books.com.tw/products/1']); // 內網那一跳沒有被請求
+  calls.length = 0;
+  assert.equal(await fetchCover('https://im1.book.com.tw/x.jpg', toInternal), null);
+  assert.deepEqual(calls, ['https://im1.book.com.tw/x.jpg']);
+});
+test('書店頁面轉址到另一個公開網站仍可讀（每一跳都重新檢查）', async () => {
+  const html = '<meta property="og:title" content="測試書 - 博客來">';
+  const hop = async (u) => (u.includes('/old') ? { ok: false, status: 301, headers: { get: () => 'https://www.books.com.tw/products/2' } } : { ok: true, text: async () => html });
+  const b = await lookupBookUrl('https://www.books.com.tw/old', hop);
+  assert.equal(b.title, '測試書');
+});

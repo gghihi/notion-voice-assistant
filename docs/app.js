@@ -1905,7 +1905,8 @@ loadDrafts();
   const link = shared.match(/https?:\/\/\S+/)[0];
   if (isBookStoreUrl(link)) setKind('book');
   $('videoUrl').value = link;
-  if (getToken()) $('videoPreviewBtn').click();
+  // 不自動按「下一步：確認欄位」（它會讓後端去抓網址）：分享進來的網址由使用者確認後再按
+  if (getToken()) msg('📎 已填入分享的網址，確認沒問題再按「下一步：確認欄位」');
 })();
 
 if (getToken()) { loadTemplates('tasks'); loadTemplates('projects'); }
