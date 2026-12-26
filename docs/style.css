@@ -64,6 +64,9 @@ h1 .hl { background:linear-gradient(transparent 58%, var(--yellow) 58%, var(--ye
 input, textarea, select { width:100%; font:inherit; color:var(--text); background:var(--paper); border:2px solid var(--ink); border-radius:12px; padding:10px 12px; transition:box-shadow .15s, transform .15s; }
 textarea { resize:vertical; min-height:120px; line-height:1.7; box-shadow:var(--shadow); }
 input:focus, textarea:focus, select:focus { outline:none; box-shadow:4px 4px 0 var(--accent); }
+/* 知識庫網址框是空的又按「下一步」：框左右晃一下 */
+@keyframes nudgeBox { 20%, 60% { transform:translateX(-6px); } 40%, 80% { transform:translateX(6px); } }
+#videoUrl.nudge { animation:nudgeBox .4s; border-color:var(--accent); }
 ::placeholder { color:var(--text-2); opacity:.75; }
 button { font:inherit; cursor:pointer; color:inherit; }
 #app button:not(.tab):not(.chip):not(.result):not(.small-btn):not(.segb):not(.del-inline):not(.add-btn):not(.del-mini):not(.mv-btn), #loginBtn {

@@ -1708,7 +1708,10 @@ $('videoPreviewBtn').onclick = async () => {
   if (previewing) return msg('還在讀取中，等一下再貼');
   const raw = $('videoUrl').value.trim();
   const k = kKind === 'video' && isBookStoreUrl(raw) ? 'book' : kKind; // 貼了網路書店連結就自動切到書
-  if (!raw) return msg(k === 'book' ? '先輸入書名、ISBN 或網路書店連結' : '先貼上影片網址');
+  if (!raw) { // 網址框是空的：把游標放進框裡、框晃一下，提示也說清楚要貼什麼（不然只看到底下一閃的小字）
+    const u = $('videoUrl'); u.focus(); u.classList.remove('nudge'); void u.offsetWidth; u.classList.add('nudge');
+    return msg(k === 'book' ? '請先在上面的框輸入書名、ISBN 或網路書店連結' : '請先在上面的框貼上影片網址（YouTube、IG、Threads）或網站網址');
+  }
   const slot = await claimDraft(); if (!slot) return;
   previewing = true;
   try {
