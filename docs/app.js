@@ -1287,14 +1287,22 @@ document.body.dataset.tab = 'plan'; // 一打開就是任務庫
 function getToken() { try { return localStorage.getItem('token'); } catch { return null; } }
 function setToken(t) { try { t ? localStorage.setItem('token', t) : localStorage.removeItem('token'); } catch {} }
 
-async function api(path, body, noStop = false) {
+async function api(path, body, noStop = false, timeoutMs = 0) {
   let res;
+  // 有給超時（例如抓影片資料）：網路卡住時會自己結束，不會讓「讀取中」永遠停著
+  const tmo = timeoutMs && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : null;
+  const stopSig = busyCtl && !noStop && path !== '/api/upload' ? busyCtl.signal : undefined; // AI 橫幅開著時，按停止可以中斷
+  const signal = tmo && stopSig && AbortSignal.any ? AbortSignal.any([stopSig, tmo]) : (tmo || stopSig);
   try { res = await fetch(API + path, {
-    signal: busyCtl && !noStop && path !== '/api/upload' ? busyCtl.signal : undefined, // AI 橫幅開著時，按停止可以中斷
+    signal,
     method: body ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (getToken() || '') },
     body: body ? JSON.stringify(body) : undefined,
-  }); } catch (e) { if (e.name === 'AbortError') { const err = new Error('已停止'); err.stopped = true; throw err; } throw e; }
+  }); } catch (e) {
+    if (e.name === 'TimeoutError') throw new Error('等太久沒有回應（超過 ' + Math.round(timeoutMs / 1000) + ' 秒），網路可能斷了，請再按一次');
+    if (e.name === 'AbortError') { const err = new Error('已停止'); err.stopped = true; throw err; }
+    throw e;
+  }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/api/login') { setToken(null); show(); }
   if (!res.ok) { const err = new Error(data.error || '發生錯誤'); err.gone = !!data.gone; throw err; } // gone：整理庫裡已經沒有這一筆
@@ -1727,7 +1735,7 @@ $('videoPreviewBtn').onclick = async () => {
 async function previewVideo(url) {
   msg(kKind === 'site' ? '讀網頁資料中…（約 3 秒）' : '抓影片資料中…（約 3 秒）');
   try {
-    const r = await api('/api/video/preview', { url, site: kKind === 'site' });
+    const r = await api('/api/video/preview', { url, site: kKind === 'site' }, false, 40000); // 後端最多約 16 秒，留多一點；超過就結束讀取
     $('videoTitle').value = r.title || '';
     $('videoThumb').classList.remove('book');
     $('videoThumb').hidden = !r.thumbnail;
@@ -1899,17 +1907,32 @@ $('videoSaveBtn').onclick = async () => {
 };
 loadDrafts();
 // 從其他 APP「分享」過來時，網址會放在網址列參數裡
-(function handleShare() {
+// 分享進來自動讀取的網域（只認完整主機名或其子網域，不用字串包含，免得 instagram.com.evil.com 之類混過去）
+const AUTO_READ_VIDEO_HOSTS = ['youtube.com', 'youtu.be', 'instagram.com', 'threads.net', 'threads.com'];
+const AUTO_READ_BOOK_HOSTS = ['books.com.tw', 'kingstone.com.tw', 'eslite.com', 'taaze.tw', 'sanmin.com.tw', 'kobo.com', 'readmoo.com'];
+function autoReadOk(link) {
+  let u; try { u = new URL(link); } catch { return false; }
+  if (u.protocol !== 'https:') return false;
+  const h = u.hostname.toLowerCase();
+  const hit = (list) => list.some((d) => h === d || h.endsWith('.' + d));
+  return hit(AUTO_READ_VIDEO_HOSTS) || hit(AUTO_READ_BOOK_HOSTS);
+}
+// 從其他 APP 分享進來：有認得的網址就自動讀（和以前一樣），其他網址只填進去，由使用者確認後再按
+(async function handleShare() {
   const q = new URLSearchParams(location.search);
   const shared = [q.get('url'), q.get('text'), q.get('title')].find((x) => x && /https?:\/\//.test(x));
   if (!shared) return;
   history.replaceState(null, '', location.pathname);
-  openTab('video');
+  openTab('video'); // 會開始讀範本（tplJobs.knowledge）
   const link = shared.match(/https?:\/\/\S+/)[0];
   if (isBookStoreUrl(link)) setKind('book');
   $('videoUrl').value = link;
-  // 不自動按「下一步：確認欄位」（它會讓後端去抓網址）：分享進來的網址由使用者確認後再按
-  if (getToken()) msg('📎 已填入分享的網址，確認沒問題再按「下一步：確認欄位」');
+  if (!getToken()) return; // 還沒登入：不讀，登入後照常填入網址
+  // 先等範本預設套好（最多等 8 秒）：免得自動讀取和範本搶著填，也免得範本的提示蓋掉下面的提示
+  await Promise.race([tplJobs.knowledge, new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
+  if (!autoReadOk(link)) { msg('📎 已填入分享的網址，確認沒問題再按「下一步：確認欄位」'); return; }
+  if (!isBookStoreUrl(link)) applyKindUi('video'); // 社群影片網址一律當影片讀（使用者之前若在「網站」分頁，不能用網站模式讀）
+  $('videoPreviewBtn').click();
 })();
 
 if (getToken()) { loadTemplates('tasks'); loadTemplates('projects'); }
