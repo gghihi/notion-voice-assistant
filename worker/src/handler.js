@@ -8,7 +8,7 @@ import { lookupBook, lookupBookUrl, buildBookPage, fetchCover } from './book.js'
 import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, detectSite, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
-import { listCalendar, setTaskDone } from './calendar.js';
+import { listCalendar, listOverdue, setTaskDone } from './calendar.js';
 import { listBriefs, markRead, saveReply } from './brief.js';
 import { officeDone } from './office.js';
 import { parseWhen, twIso, taskDate } from './when.js';
@@ -199,6 +199,13 @@ export default {
         const body = await readJson(req);
         try { return json(await saveReply(env, body?.id, body?.text), 200, h); }
         catch (e) { return json({ error: e.message }, e.status || 500, h); }
+      }
+      if (url.pathname === '/api/calendar/overdue' && req.method === 'GET') {
+        // 還沒完成的舊任務（日期早於今天）：只讀，今天的清單底下列出來用
+        const today = url.searchParams.get('today') || '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) return json({ error: '日期不對' }, 400, h);
+        try { return json({ events: await listOverdue(env, today) }, 200, h); }
+        catch (e) { return json({ error: e.message }, 400, h); }
       }
       if (url.pathname === '/api/calendar/done' && req.method === 'POST') {
         // 在日曆勾選／取消勾選任務：只改任務庫那一筆的「已完成」

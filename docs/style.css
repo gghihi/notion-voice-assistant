@@ -616,3 +616,9 @@ body[data-tab="cal"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 .brief-composer input:focus { background:var(--yellow-soft); }
 .brief-send { width:44px; height:44px; flex:none; border:2.5px solid var(--ink); border-radius:50%; background:var(--yellow); box-shadow:var(--shadow-sm); font-size:18px; font-weight:900; cursor:pointer; }
 .brief-send:disabled { opacity:.5; }
+
+/* 日曆：今天底下的「還沒完成」舊任務；底部留白，讓秘書頭像不擋住最後一張卡 */
+.cal-overdue { margin-top:18px; padding-top:12px; border-top:2px dashed var(--line); }
+.cal-overdue h3 { margin:0 0 6px; font-size:16px; color:var(--ink); }
+.cal-overdue .cal-when { min-width:0; white-space:nowrap; }
+.cal-spacer { height:130px; }

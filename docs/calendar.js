@@ -13,6 +13,8 @@
   let anchor = todayYmd();      // 目前看的那一天
   let picked = todayYmd();      // 點選的日期（月檢視下方顯示當天清單）
   const kept = new Set();       // 這次剛勾完成的任務：先留在畫面上（劃掉），按錯還能取消勾選
+  let overdue = null;           // 還沒完成的舊任務（日期早於今天）；null＝還沒讀
+  let overdueAt = 0;
   const cache = new Map();      // 'from|to' -> events
   let seq = 0;
 
@@ -39,6 +41,24 @@
     return events.filter((e) => (!e.done || kept.has(e.id)) && covers(e, d)).sort((a, b) => (a.allDay === b.allDay ? (a.start < b.start ? -1 : 1) : a.allDay ? -1 : 1));
   }
   const kindClass = (k) => (k === '關鍵' ? 'k-key' : k === '工作' ? 'k-work' : k === '個人' ? 'k-me' : 'k-none');
+
+  // 舊任務只在「今天」底下列出：月檢視選了今天，或日檢視看今天
+  const showsToday = () => (view === 'month' && picked === todayYmd()) || (view === 'day' && anchor === todayYmd());
+  const md = (s) => s.slice(5, 10).replace('-', '/');
+  // 還沒完成（日期早於今天）：照日期由新到舊，每張標原本日期；沒有日期的任務不會進來
+  function overdueBlock() {
+    if (!showsToday() || !overdue) return '';
+    const list = overdue.filter((e) => !e.done || kept.has(e.id)).sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0));
+    if (!list.length) return '';
+    let h = `<div class="cal-overdue"><h3>還沒完成（${list.length}）</h3>`;
+    for (const ev of list) {
+      const open = /^https:\/\/(www\.|app\.)?notion\.(so|com)\//.test(ev.url) ? ` href="${esc(ev.url)}" target="_blank" rel="noopener"` : '';
+      const box = `<button type="button" class="cal-check${ev.done ? ' on' : ''}" data-id="${esc(ev.id)}" aria-label="${ev.done ? '取消完成' : '標示完成'}"></button>`;
+      const orig = (ev.end ? `${md(ev.start)} – ${md(ev.end)}` : md(ev.start)) + (ev.allDay ? '' : ' ' + timeOf(ev));
+      h += `<div class="cal-row">${box}<a class="cal-item ${kindClass(ev.kind)}${ev.done ? ' done' : ''}"${open}><span class="cal-when">原本 ${esc(orig)}</span><span class="cal-name">${esc(ev.title)}</span>${ev.kind ? `<span class="cal-kind">${esc(ev.kind)}</span>` : ''}${ev.done ? '<span class="cal-kind">✓ 已完成</span>' : ''}</a></div>`;
+    }
+    return h + '</div>';
+  }
 
   function chip(ev) {
     const t = timeOf(ev);
@@ -79,22 +99,34 @@
         if (list.length > 3) h += `<span class="cal-more">+${list.length - 3}</span>`;
         h += '</button>';
       }
-      host.innerHTML = h + '</div>' + dayList(events, picked);
-      host.querySelectorAll('.cal-cell').forEach((b) => { b.onclick = () => { picked = b.dataset.d; paint(events); }; });
+      host.innerHTML = h + '</div>' + dayList(events, picked) + overdueBlock() + '<div class="cal-spacer"></div>';
+      host.querySelectorAll('.cal-cell').forEach((b) => { b.onclick = () => { picked = b.dataset.d; paint(events); refreshOverdue(); }; });
     } else {
       let h = '';
       for (let d = s; d <= e; d = add(d, 1)) {
         if (view === 'week') h += `<div class="cal-weekday${d === today ? ' is-today' : ''}"><span class="cal-num${d === today ? ' today' : ''}">${Number(d.slice(8))}</span><b>週${WEEK[dow(d)]}</b></div>`;
         h += dayList(events, d).replace(/<h3>.*?<\/h3>/, '');
       }
-      host.innerHTML = h;
+      host.innerHTML = h + overdueBlock() + '<div class="cal-spacer"></div>';
     }
+  }
+
+  // 讀還沒完成的舊任務（只在看今天時讀；一分鐘內不重複讀）
+  async function refreshOverdue(force) {
+    if (!showsToday()) return;
+    if (!force && overdue && Date.now() - overdueAt < 60000) return;
+    try {
+      const r = await api('/api/calendar/overdue?today=' + todayYmd());
+      overdue = r.events || []; overdueAt = Date.now();
+    } catch (err) { msg(err.message); return; }
+    const [s, e] = range(); paint(cache.get(s + '|' + e) || []);
   }
 
   async function load() {
     const [s, e] = range();
     const key = s + '|' + e;
     paint(cache.get(key) || []);
+    refreshOverdue();
     if (cache.has(key) && Date.now() - cache.get(key + 't') < 60000) return;
     const mine = ++seq;
     $('calStatus').textContent = '讀取中…';
@@ -115,7 +147,7 @@
   const busy = new Set();
   async function toggle(id) {
     if (busy.has(id)) return;
-    const evs = [...cache.values()].filter(Array.isArray).flatMap((l) => l.filter((e) => e.id === id));
+    const evs = [...cache.values(), overdue || []].filter(Array.isArray).flatMap((l) => l.filter((e) => e.id === id));
     if (!evs.length) return;
     const done = !evs[0].done;
     const set = (v) => evs.forEach((e) => { e.done = v; });

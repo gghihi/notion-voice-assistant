@@ -83,3 +83,30 @@ export async function setTaskDone(env, id, done) {
   await updatePageProps(env, id, { 已完成: { checkbox: done } });
   return { id, done };
 }
+// 還沒完成的舊任務：事項的結束日（沒有結束日就是開始日）早於今天、而且還沒勾完成。
+// 有碰到今天的（開始早、結束在今天以後）不算舊任務，它本來就會列在今天的清單裡。
+export function isOverdue(ev, today) {
+  if (!ev || ev.done || !isYmd(today)) return false;
+  return (ev.end || ev.start).slice(0, 10) < today;
+}
+
+/** 讀所有還沒完成、日期早於今天的任務（不限月份；最多 1000 筆，依日期由新到舊） */
+export async function listOverdue(env, today) {
+  if (!env.TASKS_DS) throw new Error('任務庫還沒設定');
+  if (!isYmd(today)) throw new Error('日期不對');
+  const out = [];
+  let cursor;
+  for (let i = 0; i < 10; i++) {
+    const body = {
+      page_size: 100,
+      filter: { and: [{ property: DATE_PROP, date: { before: today } }, { property: '已完成', checkbox: { equals: false } }] },
+      sorts: [{ property: DATE_PROP, direction: 'descending' }],
+    };
+    if (cursor) body.start_cursor = cursor;
+    const r = await call(env, '/data_sources/' + env.TASKS_DS + '/query', 'POST', body);
+    for (const pg of r.results || []) { const ev = toEvent(pg); if (isOverdue(ev, today)) out.push(ev); }
+    if (!r.has_more) break;
+    cursor = r.next_cursor;
+  }
+  return out;
+}
