@@ -9,6 +9,7 @@ import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, detectSite, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { listCalendar, setTaskDone } from './calendar.js';
+import { listBriefs, markRead, saveReply } from './brief.js';
 import { officeDone } from './office.js';
 import { parseWhen, twIso, taskDate } from './when.js';
 export { taskDate };
@@ -182,6 +183,22 @@ export default {
         const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
         if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to || Date.parse(to) - Date.parse(from) > 120 * 86400000) return json({ error: '日期範圍不對' }, 400, h);
         return json({ events: await listCalendar(env, from, to) }, 200, h);
+      }
+      if (url.pathname === '/api/brief' && req.method === 'GET') {
+        // 秘書匯報：列出最近的匯報（讀秘書匯報資料庫，不是辦公室的回報庫）
+        try { return json(await listBriefs(env), 200, h); }
+        catch (e) { return json({ error: e.message }, e.status || 500, h); }
+      }
+      if (url.pathname === '/api/brief/read' && req.method === 'POST') {
+        const body = await readJson(req);
+        try { return json(await markRead(env, body?.id), 200, h); }
+        catch (e) { return json({ error: e.message }, e.status || 500, h); }
+      }
+      if (url.pathname === '/api/brief/reply' && req.method === 'POST') {
+        // 聊天室的回覆：只存進「我的回覆」，不接 AI
+        const body = await readJson(req);
+        try { return json(await saveReply(env, body?.id, body?.text), 200, h); }
+        catch (e) { return json({ error: e.message }, e.status || 500, h); }
       }
       if (url.pathname === '/api/calendar/done' && req.method === 'POST') {
         // 在日曆勾選／取消勾選任務：只改任務庫那一筆的「已完成」
