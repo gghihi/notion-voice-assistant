@@ -38,10 +38,10 @@
   top.appendChild(back); top.appendChild(titleBox);
   var feed = el('main', 'brief-feed');
   var form = el('form', 'brief-composer'); form.autocomplete = 'off';
-  var input = el('input'); input.type = 'text'; input.placeholder = '回覆秘書…'; input.setAttribute('aria-label', '回覆秘書');
+  var input = el('input'); input.type = 'text'; input.placeholder = '問秘書，或回覆…'; input.setAttribute('aria-label', '回覆秘書');
   var send = el('button', 'brief-send', '➤'); send.type = 'submit'; send.setAttribute('aria-label', '送出');
   form.appendChild(input); form.appendChild(send);
-  var note = el('p', 'brief-note', '回覆會記下來，下次同步時處理');
+  var note = el('p', 'brief-note', '你的訊息會記下來，下次同步時處理；秘書的回答只留在這次開著的畫面');
   room.appendChild(top); room.appendChild(feed); room.appendChild(note); room.appendChild(form);
 
   document.body.appendChild(fab);
@@ -204,6 +204,17 @@
         });
       }
     });
+    sessionChat.forEach(function (m) {
+      if (m.role === 'me') { feed.appendChild(bubbleMe(m.text)); return; }
+      if (m.role === 'notice') { feed.appendChild(el('p', 'brief-notice', m.text)); return; }
+      var row = el('div', 'brief-row');
+      var av = el('div', 'brief-av'); var im = el('img'); im.src = 'brief-avatar.png'; im.alt = ''; av.appendChild(im);
+      var col = el('div', 'brief-col');
+      var box = el('div', 'brief-bot');
+      box.appendChild(m.role === 'wait' ? el('p', 'brief-wait', '思考中…') : el('p', 'brief-answer', m.text));
+      col.appendChild(box); row.appendChild(av); row.appendChild(col);
+      feed.appendChild(row);
+    });
     feed.scrollTop = feed.scrollHeight;
   }
 
@@ -224,6 +235,8 @@
   function taipeiStamp() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' '); }
   back.addEventListener('click', closeRoom);
 
+  // 這次開著畫面的對話（使用者的問題、秘書的回答）；重開 APP 後看不到，問題本身都已存進「我的回覆」
+  var sessionChat = [];
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     var text = input.value.trim();
@@ -231,14 +244,22 @@
     var target = latest();
     if (!target) { window.alert('還沒有可以回覆的匯報'); return; }
     busy = true; send.disabled = true;
-    call('/api/brief/reply', { id: target.id, text: text }).then(function () {
-      target.reply = (target.reply ? target.reply + '\n\n' : '') + taipeiStamp() + '\n' + text;
-      input.value = '';
-      renderFeed();
+    var me = { role: 'me', text: text };
+    var wait = { role: 'wait' };
+    sessionChat.push(me, wait);
+    input.value = '';
+    renderFeed();
+    call('/api/brief/chat', { id: target.id, text: text }).then(function (r) {
+      sessionChat.splice(sessionChat.indexOf(wait), 1);
+      if (r.answer) sessionChat.push({ role: 'bot', text: r.answer });
+      else sessionChat.push({ role: 'notice', text: r.notice || 'AI 暫時沒回應，你的問題已記下' });
     }).catch(function (err) {
-      // 失敗保留輸入的文字，讓使用者可以再送
-      window.alert('回覆沒有存成功，請再試一次（' + err.message + '）');
-    }).then(function () { busy = false; send.disabled = false; });
+      // 問題沒存成功：拿掉這一則、把文字放回輸入框，讓使用者再送
+      sessionChat.splice(sessionChat.indexOf(wait), 1);
+      sessionChat.splice(sessionChat.indexOf(me), 1);
+      input.value = text;
+      window.alert('沒有送出，請再試一次（' + err.message + '）');
+    }).then(function () { busy = false; send.disabled = false; renderFeed(); });
   });
 
   /* ---------- 登入後才顯示；登出就收起來 ---------- */

@@ -20,6 +20,12 @@ name = "LOGIN_LIMITER"
 namespace_id = "1001"
 simple = { limit = 5, period = 60 }
 
+# 秘書聊天：同一個來源每分鐘最多問 10 次（和登入的限制分開；namespace_id 不能和上面的 1001 重複）
+[[ratelimits]]
+name = "CHAT_LIMITER"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }
+
 # 提醒的儲存空間（Durable Object，內建 SQLite，免費方案可用）
 [[durable_objects.bindings]]
 name = "STORE"

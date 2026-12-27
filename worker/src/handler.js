@@ -9,7 +9,7 @@ import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, detectSite, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { listCalendar, listOverdue, setTaskDone } from './calendar.js';
-import { listBriefs, markRead, saveReply } from './brief.js';
+import { listBriefs, markRead, saveReply, chatWithBrief } from './brief.js';
 import { officeDone } from './office.js';
 import { parseWhen, twIso, taskDate } from './when.js';
 export { taskDate };
@@ -198,6 +198,16 @@ export default {
         // 聊天室的回覆：只存進「我的回覆」，不接 AI
         const body = await readJson(req);
         try { return json(await saveReply(env, body?.id, body?.text), 200, h); }
+        catch (e) { return json({ error: e.message }, e.status || 500, h); }
+      }
+      if (url.pathname === '/api/brief/chat' && req.method === 'POST') {
+        // 聊天：問題先存進「我的回覆」，再請 Gemini 回答（只回答，不改資料）。每個來源每分鐘 10 次（CHAT_LIMITER，和登入的限制分開）
+        if (env.CHAT_LIMITER) {
+          const { success } = await env.CHAT_LIMITER.limit({ key: sourceKey(req.headers.get('CF-Connecting-IP')) });
+          if (!success) return json({ error: '問太快了，請一分鐘後再問' }, 429, h);
+        }
+        const body = await readJson(req);
+        try { return json(await chatWithBrief(env, { id: body?.id, text: body?.text }), 200, h); }
         catch (e) { return json({ error: e.message }, e.status || 500, h); }
       }
       if (url.pathname === '/api/calendar/overdue' && req.method === 'GET') {
