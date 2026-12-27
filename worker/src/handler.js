@@ -9,7 +9,7 @@ import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, detectSite, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { listCalendar, listOverdue, setTaskDone } from './calendar.js';
-import { listBriefs, markRead, saveReply, chatWithBrief } from './brief.js';
+import { listBriefs, markRead, saveReply, chatWithBrief, recentChat, briefReadError } from './brief.js';
 import { officeDone } from './office.js';
 import { parseWhen, twIso, taskDate } from './when.js';
 export { taskDate };
@@ -187,7 +187,7 @@ export default {
       if (url.pathname === '/api/brief' && req.method === 'GET') {
         // 秘書匯報：列出最近的匯報（讀秘書匯報資料庫，不是辦公室的回報庫）
         try { return json(await listBriefs(env), 200, h); }
-        catch (e) { return json({ error: e.message }, e.status || 500, h); }
+        catch (e) { return json({ error: briefReadError(e) }, e.config ? 503 : 502, h); }
       }
       if (url.pathname === '/api/brief/read' && req.method === 'POST') {
         const body = await readJson(req);
@@ -198,6 +198,11 @@ export default {
         // 聊天室的回覆：只存進「我的回覆」，不接 AI
         const body = await readJson(req);
         try { return json(await saveReply(env, body?.id, body?.text), 200, h); }
+        catch (e) { return json({ error: e.message }, e.status || 500, h); }
+      }
+      if (url.pathname === '/api/brief/chat' && req.method === 'GET') {
+        // 讀回最近三天的對話（問與答都在匯報內文裡，重開 APP 也看得到）
+        try { return json(await recentChat(env), 200, h); }
         catch (e) { return json({ error: e.message }, e.status || 500, h); }
       }
       if (url.pathname === '/api/brief/chat' && req.method === 'POST') {

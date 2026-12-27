@@ -1,6 +1,6 @@
 // 秘書匯報（聊天室）：讀「秘書匯報」資料庫（BRIEF_DS），標已讀，存我的回覆。
 // 只動「已讀」和「我的回覆」兩個欄位；寫入前一律確認頁面真的在秘書匯報資料庫裡。
-import { call, getPage, updatePageProps } from './notion.js';
+import { call, getPage, updatePageProps, appendBlocks } from './notion.js';
 import { askGemini, aiNotice, AiError } from './ai.js';
 import { listCalendar, listOverdue } from './calendar.js';
 
@@ -110,7 +110,7 @@ export function appendReply(oldPlain, text, now = Date.now()) {
 }
 
 function needBrief(env) {
-  if (!env.BRIEF_DS) { const e = new Error('秘書匯報還沒設定（缺 BRIEF_DS）'); e.status = 503; throw e; }
+  if (!env.BRIEF_DS) { const e = new Error('秘書匯報還沒設定（缺 BRIEF_DS）'); e.status = 503; e.config = true; throw e; }
   return env.BRIEF_DS;
 }
 
@@ -121,8 +121,28 @@ export async function listBriefs(env) {
     page_size: 20,
     sorts: [{ property: '日期', direction: 'descending' }],
   });
+  // 回應不是清單格式就當成錯誤，不能偽裝成「沒有匯報」
+  if (!r || !Array.isArray(r.results)) { const e = new Error('Notion 回的內容看不懂'); e.status = 502; throw e; }
   const items = (r.results || []).filter((pg) => !pg.in_trash && !pg.archived).map(briefOf);
   return { items, unread: items.filter((x) => !x.read).length };
+}
+
+/** 讀匯報失敗時給使用者看的白話原因（不含金鑰、不含資料庫編號） */
+export function briefReadError(e) {
+  const s = e?.status;
+  if (e.config) return e.message; // 還沒設定 BRIEF_DS，本身就是白話
+  if (!s) return '連不上 Notion，請檢查網路後再試。';
+  if (s === 404 || e.code === 'object_not_found') {
+    return '讀不到「秘書匯報」資料庫：Notion 沒有把這個資料庫授權給「Notion 請助手」。' +
+      '請到 Notion 打開「秘書匯報」資料庫，右上角「…」→「連線」，加入 Notion 請助手的整合（就是程式的通行證）；' +
+      '加過了還是這樣，請管理員檢查資料庫編號有沒有填對。';
+  }
+  if (s === 401 || s === 403) return 'Notion 不接受目前的通行碼（權限或金鑰失效），請管理員更新 NOTION_TOKEN。';
+  if (s === 400) return '秘書匯報資料庫的欄位跟程式不一樣（例如找不到「日期」「標題」），請管理員對照欄位名稱。';
+  if (s === 429) return 'Notion 現在太忙（請求太頻繁），過一兩分鐘再試。';
+  if (s === 502) return e.message;
+  if (s >= 500) return 'Notion 暫時出錯，過一會兒再試。';
+  return '讀取失敗（代碼 ' + s + '），請稍後再試。';
 }
 
 async function ownBrief(env, id) {
@@ -215,22 +235,156 @@ async function chatContext(env, today) {
   return out;
 }
 
-/** 聊天：先把問題存進「我的回覆」（存失敗就不問 AI），再請 Gemini 回答 */
-export async function chatWithBrief(env, { id, text }, now = Date.now()) {
+// ===== 對話存進匯報頁面的內文（不碰「我的回覆」）=====
+// 每一輪寫成兩段：【問 時間】問題、【答】回答。只追加在最後面，不改、不刪頁面原有內容。
+const Q_RE = /^【問 (\d{4}-\d{2}-\d{2} \d{2}:\d{2})】([\s\S]*)$/;
+const A_RE = /^【答】([\s\S]*)$/;
+
+const para = (text) => ({ object: 'block', type: 'paragraph', paragraph: { rich_text: splitRich(text) } });
+
+/** 一輪對話要寫進內文的區塊。沒有回答（AI 失敗）時只寫問題 */
+export function chatBlocks(question, answer, now = Date.now()) {
+  const q = String(question || '').replace(/\s+/g, ' ').trim();
+  const stamp = new Date(now + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+  const out = [para('【問 ' + stamp + '】' + q)];
+  if (answer) out.push(para('【答】' + String(answer)));
+  return out;
+}
+
+const plainOf = (block) => {
+  const t = block?.paragraph?.rich_text || [];
+  return t.map((x) => x.plain_text ?? x.text?.content ?? '').join('');
+};
+
+/** 把內文區塊還原成對話：只認我們寫的格式，其他內容一律略過（不刪、不改） */
+export function parseChatBlocks(blocks) {
+  const out = [];
+  for (const b of blocks || []) {
+    if (b?.type !== 'paragraph') continue;
+    const text = plainOf(b);
+    const q = text.match(Q_RE);
+    if (q) { out.push({ role: 'me', text: q[2], time: q[1] }); continue; }
+    const a = text.match(A_RE);
+    if (a) out.push({ role: 'bot', text: a[1] });
+  }
+  return out;
+}
+
+const HISTORY_PAGES = 3;     // 每則匯報最多讀 300 個區塊
+const MAX_BRIEFS = 10;      // 最多看最近 10 則匯報
+export const CHAT_DAYS = 3; // 聊天室顯示的天數（含今天）
+
+const addDays = (ymd, n) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const twDate = (now) => new Date(now + 8 * 3600 * 1000).toISOString().slice(0, 10);
+
+/** 三天的第一天（台灣日期）：含今天的最近三天是 今天-2 ～ 今天 */
+export function windowStart(now = Date.now()) { return addDays(twDate(now), -(CHAT_DAYS - 1)); }
+
+/** 把一則匯報的內文區塊整理成「一輪一輪」的問答（問的時間來自內文本身，不是匯報日期） */
+export function turnsOf(blocks) {
+  const turns = [];
+  let cur = null;
+  for (const bl of blocks || []) {
+    if (bl?.type !== 'paragraph') continue;
+    const text = plainOf(bl);
+    const q = text.match(Q_RE);
+    if (q) { cur = { time: q[1], q: q[2], a: null }; turns.push(cur); continue; }
+    const an = text.match(A_RE);
+    if (an && cur && cur.a === null) cur.a = an[1];
+  }
+  return turns;
+}
+
+/** 只留「問的時間」在範圍內的一輪；依時間由舊到新（同一時間保留原本的順序） */
+export function windowTurns(turns, start) {
+  return turns
+    .map((t, i) => ({ t, i }))
+    .filter(({ t }) => t.time.slice(0, 10) >= start)
+    .sort((x, y) => (x.t.time < y.t.time ? -1 : x.t.time > y.t.time ? 1 : x.i - y.i))
+    .map(({ t }) => t);
+}
+
+/** 一輪轉成聊天室要顯示的泡泡（問在前、答在後） */
+export function flattenTurns(turns) {
+  const out = [];
+  for (const t of turns) {
+    out.push({ role: 'me', text: t.q, time: t.time });
+    if (t.a !== null) out.push({ role: 'bot', text: t.a, time: t.time });
+  }
+  return out;
+}
+
+async function readTurns(env, briefId) {
+  const blocks = [];
+  let cursor;
+  for (let i = 0; i < HISTORY_PAGES; i++) {
+    const q = cursor ? '?page_size=100&start_cursor=' + encodeURIComponent(cursor) : '?page_size=100';
+    const r = await call(env, '/blocks/' + briefId + '/children' + q);
+    blocks.push(...(r.results || []));
+    if (!r.has_more || !r.next_cursor) break;
+    cursor = r.next_cursor;
+  }
+  return turnsOf(blocks);
+}
+
+/**
+ * 聊天室的對話：最近三天（含今天）。
+ * 三天內的問答可能寫在「三天內的匯報」或「三天前最後一則匯報」底下，所以從最新往回讀，
+ * 讀到日期早於範圍的那一則就停（它是範圍開始時的最新匯報，要算進去）。最多讀 10 則、每則最多 300 個區塊。
+ * 不刪、不改 Notion 裡的任何內容；舊的對話只是不顯示。
+ */
+export async function recentChat(env, now = Date.now()) {
+  const ds = needBrief(env);
+  const start = windowStart(now);
+  const r = await call(env, '/data_sources/' + ds + '/query', 'POST', {
+    page_size: MAX_BRIEFS,
+    sorts: [{ property: '日期', direction: 'descending' }],
+  });
+  const pages = (r.results || []).filter((pg) => isBriefPage(pg, ds));
+  const pick = [];
+  for (const pg of pages) {
+    const date = pg.properties?.日期?.date?.start || '';
+    pick.push(pg);
+    if (date && date < start) break; // 範圍開始前最後一則，它之後才是範圍內的匯報
+  }
+  const perBrief = await Promise.all(pick.map((pg) => readTurns(env, pg.id).catch(() => [])));
+  const turns = windowTurns(perBrief.flat(), start);
+  return { from: start, items: flattenTurns(turns) };
+}
+
+// 聊天要用的資料與動作（預設是真的；測試時可以換掉）
+const realDeps = {
+  save: (env, id, q) => saveReply(env, id, q),
+  ask: (env, prompt) => askGemini(env, prompt, { text: true, maxTokens: 600, timeout: 15000 }),
+  append: (env, id, blocks) => appendBlocks(env, id, blocks),
+  context: (env, today) => chatContext(env, today),
+};
+
+/**
+ * 聊天：問題存進「我的回覆」（失敗就不問 AI）→ Gemini 回答 → 問與答寫進匯報頁面內文。
+ * 回答存檔失敗時，回答仍會回傳，並標 answerSaved:false，讓畫面提示沒存到。
+ */
+export async function chatWithBrief(env, { id, text }, now = Date.now(), deps = {}) {
+  const d = { ...realDeps, ...deps };
   const q = typeof text === 'string' ? text.trim() : '';
   if (!q) throw bad('問題不能是空的');
   if ([...q].length > CHAT_MAX) throw bad(`問題最多 ${CHAT_MAX} 字`);
-  await saveReply(env, id, q);
+  await d.save(env, id, q);
   const today = new Date(now + 8 * 3600 * 1000).toISOString().slice(0, 10);
-  const ctx = await chatContext(env, today);
+  const ctx = await d.context(env, today);
   const prompt = buildChatPrompt({ question: q, today, ...ctx });
+  let answer = null, notice = null;
   try {
-    const raw = await askGemini(env, prompt, { text: true, maxTokens: 600, timeout: 15000 });
-    const answer = String(raw || '').trim().slice(0, ANSWER_MAX);
+    const raw = await d.ask(env, prompt);
+    answer = String(raw || '').trim().slice(0, ANSWER_MAX) || null;
     if (!answer) throw new AiError('fail', 'empty');
-    return { answer, saved: true };
   } catch (e) {
-    const notice = e instanceof AiError || e?.kind ? (aiNotice(e) || 'AI 目前沒有開啟') : 'AI 暫時沒回應，你的問題已記下';
-    return { answer: null, notice, saved: true };
+    notice = e instanceof AiError || e?.kind ? (aiNotice(e) || 'AI 目前沒有開啟') : 'AI 暫時沒回應，你的問題已記下';
   }
+  // 問題（有沒有回答都寫）接在內文最後；寫不進去就照實說
+  let stored = true;
+  try { await d.append(env, id, chatBlocks(q, answer, now)); }
+  catch { stored = false; }
+  if (!answer) return { answer: null, notice, saved: true, answerSaved: stored };
+  return { answer, saved: true, answerSaved: stored };
 }

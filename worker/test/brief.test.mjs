@@ -90,7 +90,8 @@ test('briefOf：讀出標題、日期、已讀、回覆與內容', () => {
   assert.equal(b.body.greeting, '哈囉');
 });
 
-import { buildChatPrompt, chatWithBrief, CHAT_MAX } from '../src/brief.js';
+import { buildChatPrompt, chatWithBrief, CHAT_MAX, chatBlocks, parseChatBlocks } from '../src/brief.js';
+import { AiError } from '../src/ai.js';
 
 test('提示詞：資料包在 <資料> 裡，資料裡的尖括號不能關掉資料區塊', () => {
   const p = buildChatPrompt({
@@ -126,4 +127,161 @@ test('提示詞：問題裡的標記也要換掉，超長的資料會截斷', ()
 test('聊天：空白或超長的問題直接拒絕（不會去呼叫 Notion 或 AI）', async () => {
   await assert.rejects(chatWithBrief({}, { id: 'x', text: '   ' }), (e) => e.status === 400);
   await assert.rejects(chatWithBrief({}, { id: 'x', text: '問'.repeat(CHAT_MAX + 1) }), (e) => e.status === 400);
+});
+
+const txt = (b) => b.paragraph.rich_text.map((x) => x.text.content).join('');
+
+test('寫進內文：兩段（問＋答）帶台灣時間；沒有回答時只寫問題', () => {
+  const now = Date.UTC(2026, 11, 27, 0, 30); // 台灣 08:30
+  const both = chatBlocks('今天\n要做什麼？', '先列三個候選。', now);
+  assert.equal(both.length, 2);
+  assert.equal(txt(both[0]), '【問 2026-12-27 08:30】今天 要做什麼？');
+  assert.equal(txt(both[1]), '【答】先列三個候選。');
+  assert.equal(chatBlocks('只問', null, now).length, 1);
+});
+
+test('寫進內文：每段都不超過 Notion 的 2000 字', () => {
+  const blocks = chatBlocks('問'.repeat(300), '答'.repeat(1000));
+  for (const b of blocks) for (const seg of b.paragraph.rich_text) assert.ok([...seg.text.content].length <= 2000);
+});
+
+test('讀回對話：順序保留，別人寫的內容略過、不認', () => {
+  const p = (s) => ({ type: 'paragraph', paragraph: { rich_text: [{ plain_text: s }] } });
+  const items = parseChatBlocks([
+    p('手寫的備註'), p('【問 2026-12-27 08:30】第一題'), p('【答】第一個回答'),
+    { type: 'heading_2', heading_2: { rich_text: [{ plain_text: '【問 2026-12-27 09:00】假的' }] } },
+    p('【問 2026-12-27 09:10】第二題'), p('【答】第二個回答'),
+  ]);
+  assert.deepEqual(items, [
+    { role: 'me', text: '第一題', time: '2026-12-27 08:30' },
+    { role: 'bot', text: '第一個回答' },
+    { role: 'me', text: '第二題', time: '2026-12-27 09:10' },
+    { role: 'bot', text: '第二個回答' },
+  ]);
+});
+
+test('回答存檔失敗：回答照樣回傳，並標示沒存到', async () => {
+  const env = {};
+  const r = await chatWithBrief(env, { id: 'x', text: '好問題' }, Date.now(), {
+    save: async () => {},
+    context: async () => ({ tasks: [], overdue: [], briefs: [] }),
+    ask: async () => '這是回答',
+    append: async () => { throw new Error('notion down'); },
+  });
+  assert.equal(r.answer, '這是回答');
+  assert.equal(r.answerSaved, false);
+});
+
+test('AI 額度用完：顯示提示，問題仍寫進內文（只有問題）', async () => {
+  let written = null;
+  const r = await chatWithBrief({}, { id: 'x', text: '問一下' }, Date.now(), {
+    save: async () => {},
+    context: async () => ({ tasks: [], overdue: [], briefs: [] }),
+    ask: async () => { throw new AiError('quota'); },
+    append: async (env, id, blocks) => { written = blocks; },
+  });
+  assert.equal(r.answer, null);
+  assert.ok(r.notice.includes('額度'));
+  assert.equal(written.length, 1);
+  assert.ok(txt(written[0]).endsWith('問一下'));
+});
+
+test('回答正常存檔：answerSaved 為 true，問與答各一段', async () => {
+  let written = null;
+  const r = await chatWithBrief({}, { id: 'x', text: 'Q' }, Date.now(), {
+    save: async () => {}, context: async () => ({ tasks: [], overdue: [], briefs: [] }),
+    ask: async () => 'A', append: async (env, id, blocks) => { written = blocks; },
+  });
+  assert.equal(r.answerSaved, true);
+  assert.equal(written.length, 2);
+});
+
+import { windowStart, turnsOf, windowTurns, flattenTurns } from '../src/brief.js';
+
+test('三天範圍：含今天的最近三個台灣日期', () => {
+  // 台灣 2026-12-27 08:00 = UTC 2026-12-27 00:00
+  assert.equal(windowStart(Date.UTC(2026, 11, 27, 0, 0)), '2026-12-25');
+  // 台灣 2026-01-02 01:00 = UTC 2026-01-01 17:00，要跨年
+  assert.equal(windowStart(Date.UTC(2026, 0, 1, 17, 0)), '2025-12-31');
+});
+
+const para = (s) => ({ type: 'paragraph', paragraph: { rich_text: [{ plain_text: s }] } });
+
+test('問答配對：每個問題對應它後面的回答；沒有回答的問題照樣保留', () => {
+  const turns = turnsOf([
+    para('【問 2026-12-25 10:00】昨天的問題'), para('【答】昨天的回答'),
+    para('手寫備註'), para('【問 2026-12-26 09:00】只有問題（AI 失敗）'),
+    para('【問 2026-12-27 08:30】今天的問題'), para('【答】今天的回答'),
+  ]);
+  assert.equal(turns.length, 3);
+  assert.deepEqual(turns[1], { time: '2026-12-26 09:00', q: '只有問題（AI 失敗）', a: null });
+  assert.equal(turns[2].a, '今天的回答');
+});
+
+test('三天範圍：範圍外的舊對話不顯示，跨匯報依問的時間排序', () => {
+  const fromOld = turnsOf([para('【問 2025-12-20 10:00】太舊'), para('【答】太舊的答')]);
+  const fromNew = turnsOf([para('【問 2026-12-27 09:00】後來的'), para('【答】後來的答')]);
+  const fromMid = turnsOf([para('【問 2026-12-25 22:00】中間的'), para('【答】中間的答')]);
+  const shown = windowTurns([...fromNew, ...fromOld, ...fromMid], '2025-12-25');
+  assert.deepEqual(shown.map((t) => t.q), ['中間的', '後來的']);
+});
+
+test('扁平化：問在前、答在後，時間帶在每一則', () => {
+  const items = flattenTurns([{ time: '2026-12-27 08:30', q: 'Q1', a: 'A1' }, { time: '2026-12-27 09:00', q: 'Q2', a: null }]);
+  assert.deepEqual(items, [
+    { role: 'me', text: 'Q1', time: '2026-12-27 08:30' },
+    { role: 'bot', text: 'A1', time: '2026-12-27 08:30' },
+    { role: 'me', text: 'Q2', time: '2026-12-27 09:00' },
+  ]);
+});
+
+import { briefReadError, listBriefs } from '../src/brief.js';
+
+const errOf = (status, code, message = 'notion_' + status) => Object.assign(new Error(message), { status, code });
+
+test('讀取失敗的白話原因：每種情況都講得清楚，而且不含金鑰或資料庫編號', () => {
+  const cases = [
+    [errOf(404, 'object_not_found'), '沒有把這個資料庫授權給'],
+    [errOf(404), '沒有把這個資料庫授權給'],
+    [errOf(401), 'NOTION_TOKEN'],
+    [errOf(403), 'NOTION_TOKEN'],
+    [errOf(400, 'validation_error'), '欄位'],
+    [errOf(429), '太忙'],
+    [errOf(503), '暫時出錯'],
+    [errOf(500), '暫時出錯'],
+    [errOf(418), '代碼 418'],
+    [new Error('fetch failed'), '連不上 Notion'],
+    [Object.assign(new Error('秘書匯報還沒設定（缺 BRIEF_DS）'), { status: 503, config: true }), '缺 BRIEF_DS'],
+  ];
+  for (const [e, want] of cases) {
+    const text = briefReadError(e);
+    assert.ok(text.includes(want), `${e.message} -> ${text}`);
+    assert.ok(!/secret_|ntn_|[0-9a-f]{32}/i.test(text), text);
+  }
+});
+
+function withFetch(fn, body) {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify(body.json), { status: body.status });
+  return fn().finally(() => { globalThis.fetch = real; });
+}
+const envBrief = { BRIEF_DS: '11111111-1111-1111-1111-111111111111', NOTION_TOKEN: 'test-token' };
+
+test('listBriefs：Notion 回 404 要照樣拋出（不吞掉），帶著 status 與 code', async () => {
+  await withFetch(async () => {
+    await assert.rejects(() => listBriefs(envBrief), (e) => e.status === 404 && e.code === 'object_not_found');
+  }, { status: 404, json: { object: 'error', code: 'object_not_found' } });
+});
+
+test('listBriefs：回應格式不對不能當成空清單', async () => {
+  await withFetch(async () => {
+    await assert.rejects(() => listBriefs(envBrief), (e) => e.status === 502);
+  }, { status: 200, json: { object: 'error' } });
+});
+
+test('listBriefs：真的沒有匯報時回空清單（和出錯要分得開）', async () => {
+  await withFetch(async () => {
+    const r = await listBriefs(envBrief);
+    assert.deepEqual(r, { items: [], unread: 0 });
+  }, { status: 200, json: { object: 'list', results: [] } });
 });

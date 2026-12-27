@@ -629,3 +629,5 @@ body[data-tab="cal"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 .brief-wait::after { content:''; animation:briefDots 1.2s steps(4, end) infinite; }
 @keyframes briefDots { 0% { content:''; } 25% { content:'.'; } 50% { content:'..'; } 75% { content:'...'; } }
 .brief-notice { align-self:center; font-size:12px; color:var(--text-2); background:var(--soft); border-radius:12px; padding:6px 12px; margin:0; text-align:center; }
+
+.brief-retry { align-self:center; font:inherit; font-size:13px; padding:6px 14px; border:0; border-radius:12px; background:var(--soft); color:var(--text); cursor:pointer; }

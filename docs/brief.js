@@ -1,10 +1,13 @@
 // 秘書匯報：每一頁都浮著秘書臉頭像（可拖動、記住位置、不蓋住分頁列），點開是聊天室，返回回原頁。
-// 只在登入後顯示（#app 可見且有通行證）。資料來自 /api/brief；回覆只存進「我的回覆」，不接 AI。
+// 只在登入後顯示（#app 可見且有通行證）。資料來自 /api/brief；聊天的問與答存在匯報的內文，聊天室顯示最近三天。
 (function () {
   var API = location.hostname === 'localhost' ? 'http://localhost:8787' : window.APP_CONFIG.API;
   var POS_KEY = 'briefFabPos';
   var SIZE = 60, MARGIN = 8;
   var items = [], unread = 0, drag = null, moved = false, busy = false;
+  var convo = [];      // 最近三天的對話（問與答，依時間排好）
+  var convoReady = false; // 對話已讀回來
+  var loadError = '';     // 讀匯報失敗的白話原因（空字串＝沒有錯誤）
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -38,18 +41,17 @@
   top.appendChild(back); top.appendChild(titleBox);
   var feed = el('main', 'brief-feed');
   var form = el('form', 'brief-composer'); form.autocomplete = 'off';
-  var input = el('input'); input.type = 'text'; input.placeholder = '問秘書，或回覆…'; input.setAttribute('aria-label', '回覆秘書');
+  var input = el('input'); input.type = 'text'; input.placeholder = '問秘書，或回覆…'; input.setAttribute('aria-label', '問秘書');
   var send = el('button', 'brief-send', '➤'); send.type = 'submit'; send.setAttribute('aria-label', '送出');
   form.appendChild(input); form.appendChild(send);
-  var note = el('p', 'brief-note', '你的訊息會記下來，下次同步時處理；秘書的回答只留在這次開著的畫面');
+  var note = el('p', 'brief-note', '你的訊息會記下來，下次同步時處理；秘書的回答也存在這則匯報下面');
   room.appendChild(top); room.appendChild(feed); room.appendChild(note); room.appendChild(form);
 
   document.body.appendChild(fab);
   document.body.appendChild(room);
 
-  /* ---------- 位置：預設在分頁列上方右側；拖動後記住；永遠限制在可見範圍（分頁列以上） ---------- */
+  /* ---------- 位置：預設在分頁列上方右側；拖動後記住；永遠限制在分頁列以上 ---------- */
   function floor() {
-    // 分頁列的實際上緣；找不到就用整個畫面底部
     var tabs = document.querySelector('.tabs');
     var r = tabs && tabs.offsetHeight ? tabs.getBoundingClientRect() : null;
     return r ? r.top - MARGIN : window.innerHeight - MARGIN;
@@ -97,7 +99,7 @@
   }
   fab.addEventListener('pointerup', endDrag);
   fab.addEventListener('pointercancel', endDrag);
-  // 拖過就不當成點擊（用 click 才能讓鍵盤和觸控都正常）
+  // 拖過就不當成點擊（pointerdown 會先把 moved 清掉）
   fab.addEventListener('click', function (e) {
     if (moved) { moved = false; e.preventDefault(); return; }
     openRoom();
@@ -127,14 +129,17 @@
 
   function load() {
     return call('/api/brief').then(function (d) {
-      items = d.items || []; unread = d.unread || 0; paintBadge();
+      items = d.items || []; unread = d.unread || 0; loadError = ''; paintBadge();
       return items;
-    }).catch(function (e) {
-      // 還沒設定或網路不通：頭像照樣顯示，點開再說明
-      items = []; unread = 0; paintBadge();
+    }).catch(function (err) {
+      items = []; unread = 0; loadError = (err && err.message) || '讀取失敗，請稍後再試'; paintBadge();
       return [];
     });
   }
+
+  // 不依賴 API 的排序：一律照日期由舊到新排，最新的在最下面
+  function byDate() { return items.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }); }
+  function latest() { var s = byDate(); return s[s.length - 1]; }
 
   /* ---------- 聊天室 ---------- */
   function bubbleBot(it) {
@@ -184,39 +189,72 @@
     row.appendChild(el('div', 'brief-mine', text));
     return row;
   }
+  // 秘書的回答（或思考中）
+  function bubbleAnswer(text, waiting) {
+    var row = el('div', 'brief-row');
+    var av = el('div', 'brief-av'); var im = el('img'); im.src = 'brief-avatar.png'; im.alt = ''; av.appendChild(im);
+    var col = el('div', 'brief-col');
+    var box = el('div', 'brief-bot');
+    box.appendChild(waiting ? el('p', 'brief-wait', '思考中…') : el('p', 'brief-answer', text));
+    col.appendChild(box);
+    row.appendChild(av); row.appendChild(col);
+    return row;
+  }
 
-  // 不依賴 API 的排序：一律照日期由舊到新排，最新的在最下面
-  function byDate() { return items.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }); }
-  function latest() { var s = byDate(); return s[s.length - 1]; }
+  // 最近三天的對話：依日期分段（12/25、12/26…），問、答、提示照順序
+  function renderConversation(list) {
+    var lastDay = '';
+    list.forEach(function (m) {
+      var day = m.time ? m.time.slice(0, 10) : '';
+      if (day && day !== lastDay) { feed.appendChild(el('div', 'brief-day', day.slice(5).replace('-', '/'))); lastDay = day; }
+      if (m.role === 'me') { feed.appendChild(bubbleMe(m.text)); return; }
+      if (m.role === 'notice') { feed.appendChild(el('p', 'brief-notice', m.text)); return; }
+      if (m.role === 'wait') { feed.appendChild(bubbleAnswer('', true)); return; }
+      feed.appendChild(bubbleAnswer(m.text, false));
+      if (m.unsaved) feed.appendChild(el('p', 'brief-notice', '這個回答沒有存到 Notion，重開後看不到'));
+    });
+  }
 
   function renderFeed() {
     feed.textContent = '';
-    if (!items.length) { feed.appendChild(el('div', 'brief-day', '目前還沒有匯報')); return; }
+    if (loadError) {
+      // 讀失敗：明說讀不到，並給原因和重試，不當成沒有匯報
+      feed.appendChild(el('div', 'brief-day', '讀不到匯報'));
+      feed.appendChild(el('p', 'brief-notice', loadError));
+      var retry = el('button', 'brief-retry', '重新讀取');
+      retry.type = 'button';
+      retry.addEventListener('click', function () { load().then(function () { paintBadge(); renderFeed(); }); });
+      feed.appendChild(retry);
+    } else if (!items.length) {
+      feed.appendChild(el('div', 'brief-day', '目前還沒有匯報'));
+    }
     byDate().forEach(function (it) {
       feed.appendChild(el('div', 'brief-day', it.date || ''));
       feed.appendChild(bubbleBot(it));
-      if (it.reply) {
-        it.reply.split(/\n\n+/).forEach(function (block) {
-          var lines = block.split('\n');
-          var stamp = lines.shift() || '';
-          feed.appendChild(el('p', 'brief-stamp brief-stamp-me', stamp));
-          feed.appendChild(bubbleMe(lines.join('\n')));
-        });
-      }
     });
-    sessionChat.forEach(function (m) {
-      if (m.role === 'me') { feed.appendChild(bubbleMe(m.text)); return; }
-      if (m.role === 'notice') { feed.appendChild(el('p', 'brief-notice', m.text)); return; }
-      var row = el('div', 'brief-row');
-      var av = el('div', 'brief-av'); var im = el('img'); im.src = 'brief-avatar.png'; im.alt = ''; av.appendChild(im);
-      var col = el('div', 'brief-col');
-      var box = el('div', 'brief-bot');
-      box.appendChild(m.role === 'wait' ? el('p', 'brief-wait', '思考中…') : el('p', 'brief-answer', m.text));
-      col.appendChild(box); row.appendChild(av); row.appendChild(col);
-      feed.appendChild(row);
-    });
+    feed.appendChild(el('div', 'brief-day', '最近三天的對話'));
+    if (!convoReady) feed.appendChild(el('p', 'brief-notice', '讀取對話中…'));
+    else renderConversation(convo);
     feed.scrollTop = feed.scrollHeight;
   }
+
+  // 讀回最近三天的對話（一次一個請求，之後快取在這次開啟期間）
+  function loadConversation() {
+    if (convoReady) return;
+    call('/api/brief/chat').then(function (d) {
+      convo = (d.items || []).map(function (x) { return { role: x.role, text: x.text, time: x.time || '' }; });
+      convoReady = true;
+      renderFeed();
+    }).catch(function (err) {
+      // 讀不到就下次開再試；畫面照說
+      convo = convo.filter(function (m) { return m.role !== 'wait'; });
+      renderFeed();
+      feed.appendChild(el('p', 'brief-notice', '對話讀取失敗（' + err.message + '），下次開啟再試'));
+      feed.scrollTop = feed.scrollHeight;
+    });
+  }
+  // 台灣時間 YYYY-MM-DD HH:MM（和後端的格式一致）
+  function taipeiStamp() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' '); }
 
   function openRoom() {
     room.hidden = false;
@@ -228,35 +266,37 @@
         .catch(function () { /* 失敗就下次再標 */ });
     });
     unread = 0; paintBadge();
+    // 上次讀失敗就在打開時再讀一次
+    if (loadError) load().then(function () { paintBadge(); renderFeed(); });
+    loadConversation();
     setTimeout(function () { feed.scrollTop = feed.scrollHeight; }, 0);
   }
   function closeRoom() { room.hidden = true; }
-  // 台灣時間 YYYY-MM-DD HH:MM（和後端附加回覆的格式一致）
-  function taipeiStamp() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' '); }
   back.addEventListener('click', closeRoom);
 
-  // 這次開著畫面的對話（使用者的問題、秘書的回答）；重開 APP 後看不到，問題本身都已存進「我的回覆」
-  var sessionChat = [];
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     var text = input.value.trim();
     if (!text || busy) return;
     var target = latest();
-    if (!target) { window.alert('還沒有可以回覆的匯報'); return; }
+    if (!target) { window.alert('還沒有可以問的匯報'); return; }
+    if (!convoReady) { window.alert('對話還在讀取，稍等一下再問'); return; }
     busy = true; send.disabled = true;
-    var me = { role: 'me', text: text };
+    var log = convo;
+    var me = { role: 'me', text: text, time: taipeiStamp() };
     var wait = { role: 'wait' };
-    sessionChat.push(me, wait);
+    convo.push(me, wait);
     input.value = '';
     renderFeed();
     call('/api/brief/chat', { id: target.id, text: text }).then(function (r) {
-      sessionChat.splice(sessionChat.indexOf(wait), 1);
-      if (r.answer) sessionChat.push({ role: 'bot', text: r.answer });
-      else sessionChat.push({ role: 'notice', text: r.notice || 'AI 暫時沒回應，你的問題已記下' });
+      log.splice(log.indexOf(wait), 1);
+      if (r.answer) log.push({ role: 'bot', text: r.answer, time: taipeiStamp(), unsaved: r.answerSaved === false });
+      else log.push({ role: 'notice', text: r.notice || 'AI 暫時沒回應，你的問題已記下' });
+      if (r.answerSaved === false && !r.answer) log.push({ role: 'notice', text: '這一則沒有存到 Notion，重開後看不到' });
     }).catch(function (err) {
       // 問題沒存成功：拿掉這一則、把文字放回輸入框，讓使用者再送
-      sessionChat.splice(sessionChat.indexOf(wait), 1);
-      sessionChat.splice(sessionChat.indexOf(me), 1);
+      log.splice(log.indexOf(wait), 1);
+      log.splice(log.indexOf(me), 1);
       input.value = text;
       window.alert('沒有送出，請再試一次（' + err.message + '）');
     }).then(function () { busy = false; send.disabled = false; renderFeed(); });
@@ -266,7 +306,7 @@
   function sync() {
     var on = loggedIn();
     fab.hidden = !on;
-    if (!on) { room.hidden = true; items = []; unread = 0; paintBadge(); return; }
+    if (!on) { room.hidden = true; items = []; unread = 0; convo = []; convoReady = false; loadError = ''; paintBadge(); return; }
     place();
     load().then(function () { paintBadge(); place(); });
   }
