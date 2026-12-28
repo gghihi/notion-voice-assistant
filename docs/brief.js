@@ -141,6 +141,59 @@
   function byDate() { return items.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }); }
   function latest() { var s = byDate(); return s[s.length - 1]; }
 
+  /* ---------- 新版匯報排版（主題是 ✅ 今天做完／⏳ 還沒做完／📌 明天先做）---------- */
+  // 沒有這三種主題的匯報，照舊排版（不改舊資料的樣子）
+  function stripLead(s) { return String(s || '').replace(/^[^\u4e00-\u9fff]*/, '').trim(); }
+  function sectionOf(title) {
+    var k = stripLead(title);
+    if (k === '今天做完') return 'done';
+    if (k === '還沒做完') return 'pending';
+    if (k === '明天先做') return 'tomorrow';
+    return '';
+  }
+  function isNewFormat(b) {
+    return (b.topics || []).some(function (t) { return !!sectionOf(t.title); });
+  }
+  // 「結論：…」開頭的問候放進淡黃色框；舊格式的問候照舊
+  function greetingOf(text, fresh) {
+    var m = fresh && String(text).match(/^結論[：:]\s*([\s\S]*)$/);
+    if (m) return el('div', 'brief-sum', m[1]);
+    return el('p', 'brief-greet', text);
+  }
+  // 一則條目：「卡在：…」換行、灰色小字，前面的事情本身粗體
+  function fillItem(li, txt) {
+    var cut = txt.search(/[（(]?\s*卡在[：:]/);
+    if (cut < 0) { li.appendChild(document.createTextNode(txt)); return; }
+    var before = txt.slice(0, cut).trim();
+    var after = txt.slice(cut).replace(/^[（(]?\s*卡在[：:]\s*/, '').replace(/[）)]\s*$/, '').trim();
+    if (before) li.appendChild(el('b', '', before));
+    li.appendChild(el('span', 'brief-stuck', '卡在：' + after));
+  }
+  // 一個段落：小標（✅ 今天做完…）＋分隔線；條目依開頭的「領域：」分組成小標
+  function newSection(box, t) {
+    box.appendChild(el('h2', 'brief-h2', t.title));
+    var groups = [], byName = {};
+    (t.points || []).forEach(function (pt) {
+      var s = String(pt.text || '');
+      var m = s.match(/^([^：:（(]{1,8})[：:]\s*([\s\S]+)$/);
+      var name = m ? m[1].trim() : '';
+      var text = m ? m[2] : s;
+      if (!byName[name]) { byName[name] = { name: name, items: [] }; groups.push(byName[name]); }
+      byName[name].items.push({ label: pt.label, text: text });
+    });
+    groups.forEach(function (g) {
+      if (g.name) box.appendChild(el('h3', 'brief-h3', g.name));
+      var ul = el('ul', 'brief-list');
+      g.items.forEach(function (x) {
+        var li = el('li');
+        if (x.label && x.label !== '結論') li.appendChild(el('b', '', x.label + '：'));
+        fillItem(li, x.text);
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    });
+  }
+
   /* ---------- 聊天室 ---------- */
   function bubbleBot(it) {
     var row = el('div', 'brief-row');
@@ -148,8 +201,11 @@
     var col = el('div', 'brief-col');
     var box = el('div', 'brief-bot');
     var b = it.body || {};
-    if (b.greeting) box.appendChild(el('p', 'brief-greet', b.greeting));
+    var fresh = isNewFormat(b);
+    if (fresh) box.appendChild(el('h1', 'brief-h1', it.title || it.date || '匯報'));
+    if (b.greeting) box.appendChild(greetingOf(b.greeting, fresh));
     (b.topics || []).forEach(function (t) {
+      if (fresh && sectionOf(t.title)) { newSection(box, t); return; }
       var sec = el('div', 'brief-topic');
       if (t.title) {
         if (t.url && /^https:\/\//.test(t.url)) {
