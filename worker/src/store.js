@@ -7,6 +7,8 @@ import { addSaved, listSaved, removeSaved, getSaved, removeSavedByUrl } from './
 import { runJob, jobErrorText, notifyJob, JOB_KEEP } from './jobs.js';
 import { saveSubscription, addReminder, pushAll, pushTo, runDueReminders, nextReminderAt } from './reminders.js';
 import { loginGuard } from './loginguard.js';
+import { call } from './notion.js';
+import { freshBriefs, BRIEF_PUSH } from './brief.js';
 
 // 把 Durable Object 的 SQL 包成和 D1 一樣的用法，讓 reminders.js 兩邊共用
 function d1Like(sql) {
@@ -114,6 +116,29 @@ export class Store extends DurableObject {
   async listSaved() { return listSaved(this.e); }
   async getSaved(id) { return getSaved(this.e, id); }
   async removeSaved(id) { return removeSaved(this.e, id); }
+  // ── 新匯報推播：Cloudflare 定時叫醒（wrangler.toml 的 crons），查秘書匯報有沒有新的頁面 ──
+  // 和提醒的鬧鐘分開，不動 reschedule()。用 chain 排隊，避免兩次同時查而重複推播。
+  checkBriefs() {
+    this.briefChain = (this.briefChain || Promise.resolve()).then(() => this.checkBriefsNow()).catch((e) => console.log('brief check', e.message));
+    return this.briefChain;
+  }
+  async checkBriefsNow() {
+    const ds = this.e.BRIEF_DS;
+    if (!ds) return;
+    const r = await call(this.e, '/data_sources/' + ds + '/query', 'POST', {
+      page_size: 20,
+      sorts: [{ timestamp: 'created_time', direction: 'descending' }],
+    });
+    if (!r || !Array.isArray(r.results)) throw new Error('Notion 回的內容看不懂');
+    const seen = await this.ctx.storage.get('briefSeen');
+    const { fresh, seen: next, baseline } = freshBriefs(r.results, Array.isArray(seen) ? seen : null, ds);
+    // 先記下來再推播：就算推播失敗，也不會下一次重複通知
+    if (baseline || fresh.length) await this.ctx.storage.put('briefSeen', next);
+    if (baseline) return; // 第一次只記下現有的，舊匯報不補通知
+    for (const pg of fresh) {
+      await pushAll(this.e, { ...BRIEF_PUSH, url: '', open: 'brief', tag: 'brief-' + pg.id });
+    }
+  }
   async alarm() {
     // 上次鬧鐘做到一半被中斷（例如後端更新）的工作，重新排隊
     for (const [k, j] of await this.ctx.storage.list({ prefix: 'job:' })) if (j.status === 'running') await this.ctx.storage.put(k, { ...j, status: 'queued' });

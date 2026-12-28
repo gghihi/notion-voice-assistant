@@ -388,3 +388,20 @@ export async function chatWithBrief(env, { id, text }, now = Date.now(), deps = 
   if (!answer) return { answer: null, notice, saved: true, answerSaved: stored };
   return { answer, saved: true, answerSaved: stored };
 }
+
+// ===== 新匯報推播（Claude 在電腦上直接寫進 Notion，不經過後端，所以由後端定時查一次）=====
+// 每次查最新 20 則（依建立時間，新到舊）。第一次查只記下現有的，不補通知。
+// seen 是已經看過（通知過或記下來）的頁面編號，最多記 200 個。
+export const SEEN_MAX = 200;
+
+/** 從查到的頁面找出「沒看過的」（新的），回傳由舊到新的清單與更新後的 seen */
+export function freshBriefs(pages, seen, ds) {
+  const valid = (pages || []).filter((pg) => isBriefPage(pg, ds));
+  if (!Array.isArray(seen)) return { fresh: [], seen: valid.map((pg) => pg.id).slice(0, SEEN_MAX), baseline: true };
+  const known = new Set(seen);
+  const fresh = valid.filter((pg) => !known.has(pg.id)).reverse(); // Notion 是新到舊，這裡改成舊到新
+  return { fresh, seen: [...fresh.map((pg) => pg.id).reverse(), ...seen].slice(0, SEEN_MAX), baseline: false };
+}
+
+// 通知內容只寫籠統字句（鎖定畫面看得到，不放匯報內文）
+export const BRIEF_PUSH = { title: '📋 秘書有新匯報', body: '點開看看今天的內容' };

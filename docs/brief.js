@@ -308,8 +308,21 @@
     fab.hidden = !on;
     if (!on) { room.hidden = true; items = []; unread = 0; convo = []; convoReady = false; loadError = ''; paintBadge(); return; }
     place();
+    if (wantBrief) { wantBrief = false; openFromPush(); return; }
     load().then(function () { paintBadge(); place(); });
   }
+  /* ---------- 點「秘書有新匯報」的通知：直接打開聊天室 ---------- */
+  // APP 沒開：通知帶 ?brief=1 開啟；APP 已開著：service worker 發 open-brief 訊息過來
+  var wantBrief = /[?&]brief=1/.test(location.search);
+  if (wantBrief && window.history && history.replaceState) history.replaceState(null, '', location.pathname);
+  function openFromPush() {
+    if (!loggedIn()) return; // 還沒登入就不開，登入後從右下角頭像進去
+    load().then(function () { paintBadge(); place(); openRoom(); });
+  }
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) {
+    if (e.data && e.data.type === 'open-brief') openFromPush();
+  });
+
   var app = $('app');
   if (app) new MutationObserver(sync).observe(app, { attributes: true, attributeFilter: ['hidden'] });
   sync();

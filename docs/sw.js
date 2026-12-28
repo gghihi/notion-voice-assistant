@@ -1,5 +1,5 @@
 // 讓 APP 可以加入主畫面。不快取任何資料，只快取畫面檔案。
-const VERSION = 115;
+const VERSION = 116;
 const CACHE = 'shell-v' + VERSION;
 const FILES = ['calendar.js','./', 'index.html', 'style.css', 'app.js', 'config.js', 'fields.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'logo.png', 'theme.js', 'sound.js', 'guide.js', 'brief.js', 'brief-avatar.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
@@ -17,7 +17,7 @@ self.addEventListener('push', (e) => {
   try { m = e.data ? e.data.json() : {}; } catch {}
   e.waitUntil((async () => {
     await self.registration.showNotification(m.title || 'Notion 請助手🫰', {
-      body: m.body || '', tag: m.tag, data: { url: m.url || '' },
+      body: m.body || '', tag: m.tag, data: { url: m.url || '', open: m.open || '' },
       icon: 'icon-192.png', badge: 'icon-192.png',
       renotify: !!m.tag, // 同一種通知再來一次也要再響、再跳出來
       requireInteraction: true, silent: false, vibrate: [200, 100, 200],
@@ -32,10 +32,12 @@ self.addEventListener('notificationclick', (e) => {
   try { self.navigator.clearAppBadge?.(); } catch {}
   const url = e.notification.data && e.notification.data.url;
   if (url && /^https:\/\/(www\.|app\.)?notion\.(so|com)\//.test(url)) { e.waitUntil(clients.openWindow(url)); return; }
+  // 秘書有新匯報：打開 APP 並直接進聊天室（APP 已開著就發訊息叫它打開）
+  const openBrief = e.notification.data && e.notification.data.open === 'brief';
   e.waitUntil((async () => {
     const wins = await clients.matchAll({ type: 'window', includeUncontrolled: true });
     const w = wins.find((x) => x.url.startsWith(self.registration.scope));
-    if (w) return w.focus();
-    return clients.openWindow(self.registration.scope);
+    if (w) { if (openBrief) w.postMessage({ type: 'open-brief' }); return w.focus(); }
+    return clients.openWindow(self.registration.scope + (openBrief ? '?brief=1' : ''));
   })());
 });

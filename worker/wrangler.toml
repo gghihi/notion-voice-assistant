@@ -39,3 +39,7 @@ new_sqlite_classes = ["Store"]
 [[services]]
 binding = "GEMINI_PROXY"
 service = "guamie-ledger-gemini"
+
+# 秘書匯報推播：每 2 分鐘查一次「秘書匯報」有沒有新頁面（Cloudflare 定時，免費；Notion 查詢不收費）
+[triggers]
+crons = ["*/2 * * * *"]
