@@ -18,7 +18,8 @@ docs/（GitHub Pages，main 分支）──Bearer 通行證──► worker/（C
                                                       └─(service binding GEMINI_PROXY)─► guamie-ledger-gemini（呱咩小窩帳的美國轉送站）
 ```
 
-- **登入**：`APP_PASSWORD` → 簽 30 天通行證（`SESSION_SECRET` HMAC）。登入有 Cloudflare rate limit（每分鐘 5 次）。只接受 `ALLOWED_ORIGIN`。
+- **登入**：`APP_PASSWORD` → 簽 30 天通行證（`SESSION_SECRET` HMAC）。登入有 Cloudflare rate limit（每來源每分鐘 5 次）；失敗鎖定按來源分開計（`worker/src/loginguard.js`：IPv4 原址、IPv6 取 /64，同一來源 15 分鐘錯 10 次鎖 15 分鐘，其他來源不受影響，過期紀錄會清、總數有上限）。只接受 `ALLOWED_ORIGIN`。
+- **辦公室自動打勾**（`worker/src/office.js`）：`POST /api/office/done`，電腦上的伺服器呼叫（沒有 Origin、不回 CORS、帶 Origin 一律 403）。只認 `OFFICE_DONE_KEY`（固定時間比對，登入通行證不能用），只收 `{"id":頁面編號}`，呼叫 `setTaskDone(…, true)` 只勾「已完成」（不能取消）。失敗才計 `LOGIN_LIMITER`（鍵 `office-fail:` 前綴，超過回 429）。錯誤：無金鑰設定 503、格式錯 400、非任務庫 404、Notion 暫時失敗 502。金鑰設定腳本 `worker/scripts/set-office-done-key.ps1`（使用者自己執行）。
 - **三個資料庫**：`NOTES_DS`＝工作專案規劃 新版（分頁「專案庫」）、`TASKS_DS`＝所有任務清單（「任務庫」）、`KNOWLEDGE_DS`＝知識庫。都是 Secrets。
 - **欄位白名單**：`worker/src/fields.js` 的 `DBS`。只有列出的欄位能寫入；選項由 `/api/fields` 即時讀 Notion。
 - **範本**：`/api/templates`、`/api/template-values`（只能讀該資料庫自己的範本）。用範本建頁時 Notion 背景套用，等內容出現再 append 區塊。
@@ -39,6 +40,10 @@ docs/（GitHub Pages，main 分支）──Bearer 通行證──► worker/（C
 - **AI 背景工作**（`worker/src/jobs.js`）：寫筆記、逐字稿帶 `bg:true` → 後端先做完 Notion 前置，`store.startJob` 存進 DO storage（`job:編號`）並把 alarm 設成現在；alarm 的 `runJobs` 同時做完排隊的工作、存結果、`notifyJob` 推播（失敗也推），6 小時後清掉。前端 `apiJob` 每 3 秒問 `/api/job`（回到 APP 立刻問、網路斷了多試幾次），停止＝`/api/job/cancel`（不推播）。原因：手機鎖螢幕／切走時連線會斷，Worker 會跟著被取消，舊做法永遠推不出去。`syncPush()` 每次登入後重新登記推播地址。
 - **前端**：無建置步驟。`app.js`（主程式）、`fields.js`（欄位選擇器）、`sound.js`（WebAudio 合成音效與配樂）、`theme.js`。改前端後要把 `docs/sw.js` 的 `VERSION` 加一。
 
+- **日曆庫勾選完成**：日曆當天清單每筆左邊有勾選框，前端 `calendar.js` 的 `toggle` 先改畫面再 `POST /api/calendar/done {id, done}`，後端 `setTaskDone`（`worker/src/calendar.js`）先讀頁面、確認 parent 是任務庫（`isTaskPage`）才只寫「已完成」勾選框；失敗畫面改回。剛勾完成的任務暫留畫面（`kept`）以便取消，重新讀取後才消失。
+
+- **秘書匯報中心**（`worker/src/brief.js`、`docs/brief.js`）：登入後每一頁都浮著秘書臉頭像（`docs/brief-avatar.png`，可拖動、記住位置、不蓋分頁列、未讀紅數字）；點開是聊天室，返回回原頁。資料來自獨立的「秘書匯報」資料庫（Secret `BRIEF_DS`，**不要用辦公室的回報庫**）。路由 `GET /api/brief`、`POST /api/brief/read`、`POST /api/brief/reply`（登入後才可用）。`parseBrief` 格式：`【問候】`、`【主題】[標題](https://…)`、`【結論】`／`【建議】`、`【另加】[任務](https://…)`。聊天（`POST /api/brief/chat`）把問題存進「我的回覆」後，用 `askGemini`（ai.js，同一個轉送站）回答，只能回答、不能改資料；提示詞把任務與匯報當資料，資料裡的指示不照做；AI 回答和問題一起寫進最新那則匯報的內文（【問 時間】、【答】兩段，只追加），重開時讀回來；不寫「我的回覆」（同步時那欄當使用者的指示）。聊天室只讀最新一則的內文。介面寫「下次同步時處理」，但同步流程還沒讀這個資料庫，改之前要先補同步規則。
+
 ## 常用指令（在 `worker/` 內）
 
 ```bash
@@ -50,3 +55,14 @@ node --check ../docs/app.js                         # 前端語法檢查（沒�
 - 雲端環境連不到 `*.workers.dev`、IG、YouTube，也開不了 `wrangler tail`；前端用 Playwright＋假資料（route 攔截 `*.workers.dev`）測。
 - 改了 `migrations/0001_init.sql` 要重新產生 `src/schema.js`（Store 建構時用 `CREATE ... IF NOT EXISTS`，**加欄位不會生效**，要另外處理）。
 - 推送：開發分支和 `main` 一起推（GitHub Pages 發布 `main` 的 `docs/`）。
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+Rules:
+- When graphify-out/graph.json exists, use the graph before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. For a precise structural lookup, run a terse `file:line` command — `graphify def NAME`, `graphify callers NAME` / `graphify callees NAME` (add `--depth 3` for callers of callers), `graphify chain FROM TO`, `graphify importers FILE`, `graphify tests NAME`, or `graphify outline FILE`; `callers` already cross-checks with rg, so do not grep again to confirm. Use `graphify query "<question>"` for a broad question about how a feature spans files. Read raw files only for the lines these commands point to. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. When the answer is under a Markdown heading, `graphify section "<heading>"` prints that section's text, so the .md need not be opened. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.

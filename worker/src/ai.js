@@ -72,6 +72,34 @@ export function filterSuggestions(raw, fields, allow) {
   }
   return props;
 }
+// 使用者規定（2026-12-28 改）：只有內容跟「讓 AI 學習的 skill／技能」有關（Claude skill、SKILL.md、教 AI 新技能、AI agent 的技能設定）
+// 才在關鍵字加「skill」。人類學技能的文章、職涯講座、活動、新聞，只是標題有「技能」兩個字，不可加。
+// 判斷交給 AI 看語意（提示詞有正反例）；程式只做兩道窄保險，不再看到「技能」就加：
+//   1) 明確的 AI skill 字樣（SKILL.md、Claude/Agent skill…）AI 漏標時補上
+//   2) 文字裡完全沒有英文 skill、也沒有 AI 技能的明確字樣，但 AI 標了 skill → 拿掉（多半是只有「技能」兩字的誤判）
+const SKILL_FIELDS = ['關鍵字', '專案領域關鍵字'];
+const AI_SKILL_RE = /SKILL\.md|\b(claude|agent|gpt|gemini|codex|mcp|ai)[\s-]*(code\s*)?skills?\b|\bclaude\b[^\n]{0,20}\bskills?\b|\bskills?\b[^\n]{0,12}\b(claude|agent|codex)\b|(教|訓練|讓)\s*(AI|Claude|模型|代理)[^\n]{0,8}(技能|skill)|(agent|代理|claude|模型)[^\n。，,]{0,6}技能/i;
+export const isSkillText = (text) => AI_SKILL_RE.test(String(text || ''));
+const SKILL_RULE = `【skill 規定】只有內容跟「讓 AI 學習的 skill／技能」有關（Claude skill、SKILL.md、教 AI 新技能、AI agent 的技能設定）時，「關鍵字」類欄位才可選「skill」（選項裡有就選，大小寫照選項寫法，例如 Skill）。
+人類學習技能的文章（例：20 小時學會新技能）、職涯講座（例：【職涯講座】AI 職場力大進化：打造未來競爭力的關鍵技能）、活動、新聞，即使標題有「技能」兩個字，也不可選 skill。請看內容語意，不要只看字面。`;
+const isSkillOpt = (o) => String(o).trim().toLowerCase() === 'skill';
+export function ensureSkill(props, fields, text) {
+  const t = String(text || '');
+  const strong = isSkillText(t);
+  const hasWord = /skill/i.test(t);
+  for (const name of SKILL_FIELDS) {
+    const f = fields.find((x) => x.name === name);
+    if (f?.type !== 'multi_select') continue;
+    const cur = props[name] || [];
+    if (strong) {
+      const opt = (f.options || []).find(isSkillOpt);
+      if (opt && !cur.includes(opt)) props[name] = [opt, ...cur].slice(0, 6); // 放最前面，不會被上限擠掉
+    } else if (!hasWord && cur.some(isSkillOpt)) {
+      props[name] = cur.filter((o) => !isSkillOpt(o));
+    }
+  }
+  return props;
+}
 const optionsText = (fields, allow) => allow.map((n) => fields.find((f) => f.name === n)).filter((f) => f?.options?.length)
   .map((f) => `「${f.name}」（${f.type === 'select' ? '單選' : '可複選'}）可用選項：${JSON.stringify(f.options)}`).join('\n');
 
@@ -110,10 +138,11 @@ export async function aiSuggest(env, db, text, fields, now = Date.now(), opts = 
 內容：「${text.slice(0, 3000)}」
 請回傳 JSON：{${cfg.kind ? '"kind": 這是「專案」（有目標、要完成的一件事）還是「節目」（固定播出的影片／廣播／podcast 系列或其中一集），只能填 "專案" 或 "節目", ' : ''}${cfg.wantTitle ? '"title": 標題（25 字內）, ' : ''}${dateKey ? `"${dateKey}": 內容提到的日期（YYYY-MM-DD，沒提到就 null）, ` : ''}${keys}}
 ${cfg.wantTitle ? (db === 'knowledge' ? '標題規則：依影片內文的重點，寫一個讓人一看就知道在講什麼的標題，不要照抄開頭、不要 hashtag。例：內文在講「AI 做的網站常見的 12 種被攻擊方式與檢查清單」→「AI 做的網站常見的 12 個資安漏洞」。' : TITLE_RULE) + '\n' : ''}分類只能從下列選項挑，不要自己發明；不確定就留空。
+${SKILL_RULE}
 ${optionsText(fields, cfg.allow)}`;
   // 知識庫要從幾百個關鍵字裡挑、還要讀整篇內文取標題，給它多一點時間
   const r = await askGemini(env, prompt, { timeout: 20000, maxTokens: 800 });
-  const props = filterSuggestions(r, fields, cfg.allow);
+  const props = ensureSkill(filterSuggestions(r, fields, cfg.allow), fields, text + ' ' + (typeof r?.title === 'string' ? r.title : ''));
   if (dateKey && typeof r?.[dateKey] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r[dateKey])) props[dateKey] = r[dateKey];
   return {
     ...(cfg.kind ? { kind: r?.kind === '節目' ? '節目' : '專案' } : {}),

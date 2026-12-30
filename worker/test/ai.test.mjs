@@ -107,3 +107,20 @@ test('AI 撰寫：總結框也會寫（全文總結），草稿留文字', async
   assert.match(sent.contents[0].parts[0].text, /全文總結/);
   assert.deepEqual(cleanNoteDraft(raw, secs), { S: { text: '整份筆記的核心是…' } });
 });
+
+test('skill 規則：只有「讓 AI 學的 skill」才標（看語意，不是看到「技能」兩字）', async () => {
+  const { ensureSkill } = await import('../src/ai.js');
+  const f = [{ name: '關鍵字', type: 'multi_select', options: ['AI', 'Claude', 'Skill', '職涯'] }];
+  // 該標：Claude skill（AI 漏掉時程式補上）
+  assert.deepEqual(ensureSkill({ 關鍵字: ['AI'] }, f, 'Claude 必裝的 5 大熱門 skill'), { 關鍵字: ['Skill', 'AI'] });
+  assert.deepEqual(ensureSkill({}, f, '怎麼寫 SKILL.md 教 Claude 新技能'), { 關鍵字: ['Skill'] });
+  // 不該標：人類學技能、職涯講座（只有「技能」兩字）→ 程式不補
+  assert.deepEqual(ensureSkill({ 關鍵字: ['職涯'] }, f, '【職涯講座】AI 職場力大進化：打造未來競爭力的關鍵技能'), { 關鍵字: ['職涯'] });
+  assert.deepEqual(ensureSkill({}, f, '20 小時學會新技能'), {});
+  assert.deepEqual(ensureSkill({}, f, '想學習剪輯技能'), {});
+  // AI 誤標（文字裡只有「技能」、沒有英文 skill）→ 拿掉
+  assert.deepEqual(ensureSkill({ 關鍵字: ['Skill', '職涯'] }, f, '【職涯講座】AI 職場力大進化：打造未來競爭力的關鍵技能'), { 關鍵字: ['職涯'] });
+  assert.deepEqual(ensureSkill({ 關鍵字: ['Skill'] }, f, '20 小時學會新技能'), { 關鍵字: [] });
+  // 沒有 Skill 選項不亂造
+  assert.deepEqual(ensureSkill({ 關鍵字: ['AI'] }, [{ name: '關鍵字', type: 'multi_select', options: ['AI'] }], 'Claude skill 教學'), { 關鍵字: ['AI'] });
+});
