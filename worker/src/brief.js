@@ -89,6 +89,7 @@ export function briefOf(page) {
     url: page.url,
     title: (p.標題?.title || []).map((t) => t.plain_text).join('') || '秘書匯報',
     date: p.日期?.date?.start || '',
+    created: page.created_time || '', // 建立時間（同一天多則時用來排順序）
     read: p.已讀?.checkbox === true,
     reply: richToText(p.我的回覆?.rich_text),
     body: parseBrief(text),

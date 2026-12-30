@@ -127,18 +127,46 @@
     });
   }
 
+  // 這個 APP 裡已經標成已讀的編號：重讀時不會又變回未讀，也不會重送
+  var markedRead = {};
+  var inflight = null;    // 正在進行中的讀取：重疊時共用同一次，不另外再送
+  var refreshing = false; // 讀取中（沒有資料時畫面顯示「讀取匯報中…」）
+  var staleNote = '';     // 這次更新失敗但手上還有舊資料：上方小字提醒
+
+  function countUnread() { return items.filter(function (x) { return !x.read && !markedRead[x.id]; }).length; }
+
   function load() {
-    return call('/api/brief').then(function (d) {
-      items = d.items || []; unread = d.unread || 0; loadError = ''; paintBadge();
+    if (inflight) return inflight;
+    refreshing = true;
+    inflight = call('/api/brief').then(function (d) {
+      inflight = null; refreshing = false;
+      if (!loggedIn()) return items; // 讀取途中登出了，不把資料放回去
+      var fresh = d.items || [];
+      fresh.forEach(function (x) { if (markedRead[x.id]) x.read = true; });
+      items = fresh; loadError = ''; staleNote = '';
+      unread = countUnread(); paintBadge();
       return items;
-    }).catch(function (err) {
-      items = []; unread = 0; loadError = (err && err.message) || '讀取失敗，請稍後再試'; paintBadge();
-      return [];
+    }, function (err) {
+      inflight = null; refreshing = false;
+      var msg = (err && err.message) || '讀取失敗，請稍後再試';
+      // 手上有舊資料就保留，只提醒更新沒成功；完全沒有資料才顯示錯誤頁
+      if (items.length) staleNote = '最新匯報沒有更新成功（' + msg + '），先顯示上次的內容';
+      else loadError = msg;
+      unread = countUnread(); paintBadge();
+      return items;
     });
+    return inflight;
   }
 
   // 不依賴 API 的排序：一律照日期由舊到新排，最新的在最下面
-  function byDate() { return items.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }); }
+  // 先比日期；同一天再比建立時間（舊後端沒有 created 時就維持原樣）
+  function byDate() {
+    return items.slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      if (a.created && b.created && a.created !== b.created) return a.created < b.created ? -1 : 1;
+      return 0;
+    });
+  }
   function latest() { var s = byDate(); return s[s.length - 1]; }
 
   /* ---------- 新版匯報排版（主題是 ✅ 今天做完／⏳ 還沒做完／📌 明天先做）---------- */
@@ -271,8 +299,13 @@
     });
   }
 
-  function renderFeed() {
+  // mode 'bottom'＝捲到最底；沒給＝原本在最底才跟著到最底，往上捲看舊的就不硬拉
+  function renderFeed(mode) {
+    if (room.hidden) return; // 聊天室關著就不畫，打開時會再畫
+    var wasBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
+    var prevTop = feed.scrollTop;
     feed.textContent = '';
+    if (staleNote) feed.appendChild(el('p', 'brief-notice', staleNote));
     if (loadError) {
       // 讀失敗：明說讀不到，並給原因和重試，不當成沒有匯報
       feed.appendChild(el('div', 'brief-day', '讀不到匯報'));
@@ -282,7 +315,7 @@
       retry.addEventListener('click', function () { load().then(function () { paintBadge(); renderFeed(); }); });
       feed.appendChild(retry);
     } else if (!items.length) {
-      feed.appendChild(el('div', 'brief-day', '目前還沒有匯報'));
+      feed.appendChild(el('div', 'brief-day', refreshing ? '讀取匯報中…' : '目前還沒有匯報'));
     }
     byDate().forEach(function (it) {
       feed.appendChild(el('div', 'brief-day', it.date || ''));
@@ -291,7 +324,8 @@
     feed.appendChild(el('div', 'brief-day', '最近三天的對話'));
     if (!convoReady) feed.appendChild(el('p', 'brief-notice', '讀取對話中…'));
     else renderConversation(convo);
-    feed.scrollTop = feed.scrollHeight;
+    if (mode === 'bottom' || (!mode && wasBottom)) feed.scrollTop = feed.scrollHeight;
+    else feed.scrollTop = prevTop;
   }
 
   // 讀回最近三天的對話（一次一個請求，之後快取在這次開啟期間）
@@ -312,20 +346,32 @@
   // 台灣時間 YYYY-MM-DD HH:MM（和後端的格式一致）
   function taipeiStamp() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' '); }
 
+  // 把目前手上未讀的標成已讀（每一則只送一次；失敗就放掉，下次再標）
+  function markUnreadRead() {
+    items.forEach(function (x) {
+      if (x.read || markedRead[x.id]) return;
+      markedRead[x.id] = true;
+      call('/api/brief/read', { id: x.id }).then(function () {
+        x.read = true; unread = countUnread(); paintBadge();
+      }).catch(function () {
+        delete markedRead[x.id];
+        unread = countUnread(); paintBadge();
+      });
+    });
+    unread = countUnread(); paintBadge();
+  }
+
   function openRoom() {
     room.hidden = false;
-    renderFeed();
-    // 打開就標已讀（每一則只送一次），未讀數字跟著歸零
-    var unreadItems = items.filter(function (x) { return !x.read; });
-    unreadItems.forEach(function (x) {
-      call('/api/brief/read', { id: x.id }).then(function () { x.read = true; })
-        .catch(function () { /* 失敗就下次再標 */ });
-    });
-    unread = 0; paintBadge();
-    // 上次讀失敗就在打開時再讀一次
-    if (loadError) load().then(function () { paintBadge(); renderFeed(); });
+    var p = load();          // 先開始重讀（同時顯示「讀取匯報中…」）
+    renderFeed('bottom');    // 立刻顯示手上的資料
     loadConversation();
-    setTimeout(function () { feed.scrollTop = feed.scrollHeight; }, 0);
+    // 讀完再重畫、捲到底，最後才把未讀標成已讀（不能先標，否則新的一則會漏掉）
+    p.then(function () {
+      if (room.hidden) { paintBadge(); return; } // 讀取途中關掉了：不標，留給下次
+      renderFeed('bottom');
+      markUnreadRead();
+    });
   }
   function closeRoom() { room.hidden = true; }
   back.addEventListener('click', closeRoom);
@@ -343,7 +389,7 @@
     var wait = { role: 'wait' };
     convo.push(me, wait);
     input.value = '';
-    renderFeed();
+    renderFeed('bottom');
     call('/api/brief/chat', { id: target.id, text: text }).then(function (r) {
       log.splice(log.indexOf(wait), 1);
       if (r.answer) log.push({ role: 'bot', text: r.answer, time: taipeiStamp(), unsaved: r.answerSaved === false });
@@ -355,14 +401,14 @@
       log.splice(log.indexOf(me), 1);
       input.value = text;
       window.alert('沒有送出，請再試一次（' + err.message + '）');
-    }).then(function () { busy = false; send.disabled = false; renderFeed(); });
+    }).then(function () { busy = false; send.disabled = false; renderFeed('bottom'); });
   });
 
   /* ---------- 登入後才顯示；登出就收起來 ---------- */
   function sync() {
     var on = loggedIn();
     fab.hidden = !on;
-    if (!on) { room.hidden = true; items = []; unread = 0; convo = []; convoReady = false; loadError = ''; paintBadge(); return; }
+    if (!on) { room.hidden = true; items = []; unread = 0; convo = []; convoReady = false; loadError = ''; staleNote = ''; markedRead = {}; paintBadge(); return; }
     place();
     if (wantBrief) { wantBrief = false; openFromPush(); return; }
     load().then(function () { paintBadge(); place(); });
@@ -373,8 +419,18 @@
   if (wantBrief && window.history && history.replaceState) history.replaceState(null, '', location.pathname);
   function openFromPush() {
     if (!loggedIn()) return; // 還沒登入就不開，登入後從右下角頭像進去
-    load().then(function () { paintBadge(); place(); openRoom(); });
+    place();
+    openRoom(); // openRoom 會自己重讀，這裡不再多送一次
   }
+  // 從背景回到前景：已登入就重讀，更新未讀數字；聊天室開著就重畫並標已讀
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible' || !loggedIn()) return;
+    load().then(function () {
+      if (room.hidden) { paintBadge(); return; }
+      if (!busy) renderFeed();  // 送出中不重畫，送完會自己畫
+      markUnreadRead();
+    });
+  });
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) {
     if (e.data && e.data.type === 'open-brief') openFromPush();
   });

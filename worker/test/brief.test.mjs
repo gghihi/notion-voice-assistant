@@ -285,3 +285,13 @@ test('listBriefs：真的沒有匯報時回空清單（和出錯要分得開）'
     assert.deepEqual(r, { items: [], unread: 0 });
   }, { status: 200, json: { object: 'list', results: [] } });
 });
+
+test('briefOf：回傳建立時間 created（同一天排序用）；舊資料沒有就給空字串', () => {
+  const page = (created) => ({
+    id: 'p2', url: 'https://www.notion.so/p2',
+    ...(created ? { created_time: created } : {}),
+    properties: { 日期: { date: { start: '2026-12-30' } }, 內容: { rich_text: [] } },
+  });
+  assert.equal(briefOf(page('2026-12-30T00:05:00.000Z')).created, '2026-12-30T00:05:00.000Z');
+  assert.equal(briefOf(page(null)).created, '');
+});
