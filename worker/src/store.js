@@ -9,6 +9,7 @@ import { saveSubscription, addReminder, pushAll, pushTo, runDueReminders, nextRe
 import { loginGuard } from './loginguard.js';
 import { call } from './notion.js';
 import { freshBriefs, BRIEF_PUSH } from './brief.js';
+import { morningTick, eveningTick } from './morning.js';
 
 // 把 Durable Object 的 SQL 包成和 D1 一樣的用法，讓 reminders.js 兩邊共用
 function d1Like(sql) {
@@ -119,9 +120,19 @@ export class Store extends DurableObject {
   // ── 新匯報推播：Cloudflare 定時叫醒（wrangler.toml 的 crons），查秘書匯報有沒有新的頁面 ──
   // 和提醒的鬧鐘分開，不動 reschedule()。用 chain 排隊，避免兩次同時查而重複推播。
   checkBriefs() {
-    this.briefChain = (this.briefChain || Promise.resolve()).then(() => this.checkBriefsNow()).catch((e) => console.log('brief check', e.message));
+    this.briefChain = (this.briefChain || Promise.resolve()).then(async () => {
+      await this.checkBriefsNow().catch((e) => console.log('brief check', e.message));
+      // 早報（台灣時間 8:00 後，每天一則）；和匯報檢查分開，互不影響
+      await morningTick(this.e, this, Date.now()).catch((e) => console.log('morning', e.message));
+      await eveningTick(this.e, this, Date.now()).catch((e) => console.log('evening', e.message));
+    });
     return this.briefChain;
   }
+  // 早報、晚報當天已發的日期（YYYY-MM-DD），防止同一天重複建立
+  async morningDone() { return this.ctx.storage.get('morningDone'); }
+  async setMorningDone(ymd) { await this.ctx.storage.put('morningDone', ymd); }
+  async eveningDone() { return this.ctx.storage.get('eveningDone'); }
+  async setEveningDone(ymd) { await this.ctx.storage.put('eveningDone', ymd); }
   async checkBriefsNow() {
     const ds = this.e.BRIEF_DS;
     if (!ds) return;
