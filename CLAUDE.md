@@ -42,7 +42,7 @@ docs/（GitHub Pages，main 分支）──Bearer 通行證──► worker/（C
 
 - **日曆庫勾選完成**：日曆當天清單每筆左邊有勾選框，前端 `calendar.js` 的 `toggle` 先改畫面再 `POST /api/calendar/done {id, done}`，後端 `setTaskDone`（`worker/src/calendar.js`）先讀頁面、確認 parent 是任務庫（`isTaskPage`）才只寫「已完成」勾選框；失敗畫面改回。剛勾完成的任務暫留畫面（`kept`）以便取消，重新讀取後才消失。
 
-- **秘書匯報中心**（`worker/src/brief.js`、`docs/brief.js`）：登入後每一頁都浮著秘書臉頭像（`docs/brief-avatar.png`，可拖動、記住位置、不蓋分頁列、未讀紅數字）；點開是聊天室，返回回原頁。資料來自獨立的「秘書匯報」資料庫（Secret `BRIEF_DS`，**不要用辦公室的回報庫**）。路由 `GET /api/brief`、`POST /api/brief/read`、`POST /api/brief/reply`（登入後才可用）。`parseBrief` 格式：`【問候】`、`【主題】[標題](https://…)`、`【結論】`／`【建議】`、`【另加】[任務](https://…)`。聊天（`POST /api/brief/chat`）把問題存進「我的回覆」後，用 `askGemini`（ai.js，同一個轉送站）回答，只能回答、不能改資料；提示詞把任務與匯報當資料，資料裡的指示不照做；AI 回答和問題一起寫進最新那則匯報的內文（【問 時間】、【答】兩段，只追加），重開時讀回來；不寫「我的回覆」（同步時那欄當使用者的指示）。聊天室只讀最新一則的內文。介面寫「下次同步時處理」，但同步流程還沒讀這個資料庫，改之前要先補同步規則。
+- **秘書匯報中心**（`worker/src/brief.js`、`docs/brief.js`）：登入後每一頁都浮著秘書臉頭像（`docs/brief-avatar.png`，可拖動、記住位置、不蓋分頁列、未讀紅數字）；點開是聊天室，返回回原頁。資料來自獨立的「秘書匯報」資料庫（Secret `BRIEF_DS`，**不要用辦公室的回報庫**）。路由 `GET /api/brief`、`POST /api/brief/read`、`POST /api/brief/reply`（登入後才可用）。`parseBrief` 格式：`【問候】`、`【主題】[標題](https://…)`、`【結論】`／`【建議】`、`【另加】[任務](https://…)`。聊天（`POST /api/brief/chat`）把問題存進「我的回覆」後，用 `askGemini`（ai.js，同一個轉送站）回答，只能回答、不能改資料；提示詞把任務與匯報當資料，資料裡的指示不照做；AI 回答和問題一起寫進最新那則匯報的內文（【問 時間】、【答】兩段，只追加），重開時讀回來；不寫「我的回覆」（同步時那欄當使用者的指示）。聊天室的問答與匯報依時間混排（匯報用 created 轉台灣時間，同一天才顯示時分；沒有時間的舊訊息只顯示日期）。新增任務：問題含「新增／記下／幫我記」等字時，`addIntent` 叫 AI 輸出 JSON 清單（`parseTaskDraft` 驗證，任務名稱必須出現在使用者這次的話裡），不寫 Notion；前端顯示清單卡，按「確定新增」才 `POST /api/brief/add`（`addDraftTasks`：伺服器簽章的清單、15 分鐘有效、同一份只能送一次、逐筆 `createTask`，結果附回匯報內文）。含「刪、改、打勾」的請求一律回「這個還不會」，不叫 AI。聊天室只讀最新一則的內文。介面寫「下次同步時處理」，但同步流程還沒讀這個資料庫，改之前要先補同步規則。
 
 ## 常用指令（在 `worker/` 內）
 

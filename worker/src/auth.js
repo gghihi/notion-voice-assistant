@@ -36,3 +36,13 @@ export async function verifyToken(env, token, now = Date.now()) {
   if (!exp || !sig || !/^\d+$/.test(exp) || Number(exp) < now) return false;
   return sameText(sig, await hmac(env.SESSION_SECRET, 'tok:' + exp));
 }
+
+// 其他功能的簽章（同一把 SESSION_SECRET，但文字前綴不同，拿來簽的東西不能當通行證）
+export async function signFor(env, text) {
+  if (!env.SESSION_SECRET) throw new Error('SESSION_SECRET 沒設定');
+  return hmac(env.SESSION_SECRET, text);
+}
+export async function checkSig(env, text, sig) {
+  if (!env.SESSION_SECRET || typeof sig !== 'string') return false;
+  return sameText(sig, await hmac(env.SESSION_SECRET, text));
+}

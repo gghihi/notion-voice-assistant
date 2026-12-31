@@ -599,7 +599,14 @@ body[data-tab="cal"] { --accent:var(--c-blue); --accent-soft:var(--c-blue-bg); }
 .brief-av img { width:100%; height:100%; object-fit:cover; display:block; }
 .brief-col { min-width:0; flex:1; }
 .brief-stamp { font-size:11px; color:var(--text-2); margin:0 0 4px 0; }
-.brief-stamp-me { align-self:flex-end; margin:0; }
+.brief-stamp-me { align-self:flex-end; margin:2px 2px 0 0; }
+.brief-row.brief-me > .brief-col { flex:0 1 auto; max-width:84%; display:flex; flex-direction:column; align-items:flex-end; }
+.brief-row.brief-me > .brief-col > .brief-mine { max-width:100%; }
+.brief-draft-h { margin:0 0 6px; font-weight:900; }
+.brief-draft-btns { display:flex; gap:8px; margin-top:10px; }
+.brief-draft-btns button { font:inherit; font-size:14px; padding:7px 14px; border:2.5px solid var(--ink); border-radius:12px; cursor:pointer; box-shadow:var(--shadow-sm); }
+.brief-draft-ok { background:var(--accent-soft); color:var(--ink); }
+.brief-draft-no { background:var(--paper); color:var(--text); }
 .brief-bot { background:var(--paper); border:2.5px solid var(--ink); border-radius:16px; box-shadow:var(--shadow-sm); padding:14px 14px 12px; font-size:15px; line-height:1.7; }
 .brief-greet { margin:0 0 6px; font-weight:900; font-size:16px; }
 .brief-topic { margin-top:10px; }

@@ -1,8 +1,9 @@
 // 秘書匯報（聊天室）：讀「秘書匯報」資料庫（BRIEF_DS），標已讀，存我的回覆。
 // 只動「已讀」和「我的回覆」兩個欄位；寫入前一律確認頁面真的在秘書匯報資料庫裡。
-import { call, getPage, updatePageProps, appendBlocks } from './notion.js';
+import { call, getPage, updatePageProps, appendBlocks, createTask } from './notion.js';
 import { askGemini, aiNotice, AiError } from './ai.js';
 import { listCalendar, listOverdue } from './calendar.js';
+import { signFor, checkSig } from './auth.js';
 
 const REPLY_MAX = 1000;     // 一次回覆最多字數
 const SEG_MAX = 2000;       // Notion 單段 rich_text 上限
@@ -359,6 +360,7 @@ const realDeps = {
   ask: (env, prompt) => askGemini(env, prompt, { text: true, maxTokens: 600, timeout: 15000 }),
   append: (env, id, blocks) => appendBlocks(env, id, blocks),
   context: (env, today) => chatContext(env, today),
+  draft: (env, prompt) => askGemini(env, prompt, { text: true, maxTokens: 500, timeout: 15000 }),
 };
 
 /**
@@ -370,8 +372,16 @@ export async function chatWithBrief(env, { id, text }, now = Date.now(), deps = 
   const q = typeof text === 'string' ? text.trim() : '';
   if (!q) throw bad('問題不能是空的');
   if ([...q].length > CHAT_MAX) throw bad(`問題最多 ${CHAT_MAX} 字`);
+  const intent = chatIntent(q);
   await d.save(env, id, q);
   const today = new Date(now + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  if (intent === 'modify') {
+    // 修改、打勾、刪除還不會做：照實說，不叫 AI
+    let stored = true;
+    try { await d.append(env, id, chatBlocks(q, MODIFY_ANSWER, now)); } catch { stored = false; }
+    return { answer: MODIFY_ANSWER, saved: true, answerSaved: stored };
+  }
+  if (intent === 'add') return addIntent(env, { id, q, today, now }, d);
   const ctx = await d.context(env, today);
   const prompt = buildChatPrompt({ question: q, today, ...ctx });
   let answer = null, notice = null;
@@ -389,6 +399,142 @@ export async function chatWithBrief(env, { id, text }, now = Date.now(), deps = 
   if (!answer) return { answer: null, notice, saved: true, answerSaved: stored };
   return { answer, saved: true, answerSaved: stored };
 }
+
+// ===== 聊天新增任務：先列清單（還沒寫入）→ 使用者按「確定新增」才寫進任務庫 =====
+const MODIFY_ANSWER = '這個還不會：秘書現在只能回答問題，或幫你新增任務。修改、打勾、刪除請到 Notion 處理。';
+const ADD_ANSWER_NONE = '沒聽懂要新增哪些任務，請換個說法，例如「幫我記：明天買牛奶」。';
+const DRAFT_MIN = 15;          // 清單的有效時間（分鐘）
+const DRAFT_TASKS_MAX = 10;    // 一次最多幾筆
+const usedDrafts = new Set();  // 已經送出過的清單編號（防止連點、重送；重啟後會清空）
+
+const normText = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+const ADD_RE = /(新增|加入|記下|記一下|記起來|幫我記|幫我加|加一個|加個|加到任務|要記)/;
+// 修改、打勾、刪除：要「幫我／請／把…刪、改、勾」這種句子才算（問「今天完成什麼」不算）
+const MOD_RE = /(幫我|請|把).{0,8}(刪除|刪掉|刪|移除|修改|改成|改為|改日期|打勾|勾掉|勾選|標成完成|標為完成|設為完成)/;
+
+/** 問題的種類：add＝要新增任務，modify＝要修改／打勾／刪除（還不會），answer＝一般問答 */
+export function chatIntent(text) {
+  const t = String(text || '');
+  if (MOD_RE.test(t)) return 'modify';
+  if (ADD_RE.test(t)) return 'add';
+  return 'answer';
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function validDate(s) {
+  if (typeof s !== 'string' || !DATE_RE.test(s)) return false;
+  const t = Date.parse(s + 'T00:00:00Z');
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
+
+/** 給 AI 的提示：只放使用者這次的話，要它輸出 JSON */
+export function buildTaskPrompt({ question, today }) {
+  return [
+    '你是任務整理員。只根據下面「使用者的話」整理要新增的任務，只輸出 JSON，不要其他文字。',
+    '規則：',
+    '1. 一件事一筆；任務名稱只能用使用者話裡的字，不要加字、不要編造。',
+    '2. 日期有講才填（格式 YYYY-MM-DD）；沒講就填今天。「明天」「後天」等以今天換算。',
+    '3. 如果句子沒講完或看不出要記什麼（例如只有半句），不要猜，改輸出 {"ask":"要追問的一句白話問題"}。',
+    '4. 正常輸出格式：{"tasks":[{"title":"任務名稱","date":"YYYY-MM-DD"}]}',
+    '今天：' + today,
+    '<使用者的話>' + safe(question, CHAT_MAX) + '</使用者的話>',
+  ].join('\n');
+}
+
+/** 驗證 AI 的輸出：格式不對回 null；任務名稱一定要出現在使用者的話裡，否則丟掉 */
+export function parseTaskDraft(raw, question, today) {
+  const s = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  let o;
+  try { o = JSON.parse(s); } catch { return null; }
+  if (!o || typeof o !== 'object') return null;
+  if (typeof o.ask === 'string' && o.ask.trim()) return { ask: [...o.ask.trim()].slice(0, 120).join('') };
+  if (!Array.isArray(o.tasks)) return null;
+  const qn = normText(question);
+  const seen = new Set();
+  const tasks = [];
+  for (const t of o.tasks.slice(0, DRAFT_TASKS_MAX)) {
+    const title = typeof t?.title === 'string' ? t.title.trim() : '';
+    if (!title || [...title].length > 60 || /[\n\r<>]/.test(title)) continue;
+    if (!qn.includes(normText(title))) continue; // 不是使用者這次講的字，丟掉
+    if (seen.has(title)) continue;
+    seen.add(title);
+    tasks.push({ title, date: validDate(t.date) ? t.date : today });
+  }
+  return tasks.length ? { tasks } : null;
+}
+
+const b64u = (s) => {
+  let bin = '';
+  for (const b of new TextEncoder().encode(s)) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const unb64u = (s) => {
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+};
+
+/** 清單簽章：內容（任務、哪一則匯報、有效時間、一次性編號）由伺服器簽好，前端不能改 */
+async function signDraft(env, payload, now) {
+  const body = b64u(JSON.stringify({ ...payload, e: now + DRAFT_MIN * 60000, n: crypto.randomUUID() }));
+  return body + '.' + (await signFor(env, 'brief-add:' + body));
+}
+
+async function addIntent(env, { id, q, today, now }, d) {
+  let raw = null, notice = null;
+  try { raw = await d.draft(env, buildTaskPrompt({ question: q, today })); }
+  catch (e) { notice = e instanceof AiError || e?.kind ? (aiNotice(e) || 'AI 目前沒有開啟') : 'AI 暫時沒回應，你的問題已記下'; }
+  let answer, proposal = null;
+  if (notice) answer = notice;
+  else {
+    const got = parseTaskDraft(raw, q, today);
+    if (!got) answer = ADD_ANSWER_NONE;
+    else if (got.ask) answer = got.ask;
+    else {
+      const token = await signDraft(env, { id, t: got.tasks }, now);
+      proposal = { token, tasks: got.tasks };
+      answer = '我整理出 ' + got.tasks.length + ' 筆任務（還沒新增）：' +
+        got.tasks.map((t) => t.title + '（' + t.date.slice(5).replace('-', '/') + '）').join('；') +
+        '。按「確定新增」才會寫進任務庫。';
+    }
+  }
+  let stored = true;
+  try { await d.append(env, id, chatBlocks(q, answer, now)); } catch { stored = false; }
+  return { answer, proposal, saved: true, answerSaved: stored };
+}
+
+/** 確定新增：驗證清單簽章與時效，一次性使用；逐筆建立任務，回報實際建了哪幾筆 */
+export async function addDraftTasks(env, { token }, now = Date.now(), deps = {}) {
+  const d = { ...realAddDeps, ...deps };
+  const [body, sig] = String(token || '').split('.');
+  if (!body || !sig || !(await checkSig(env, 'brief-add:' + body, sig))) throw bad('這份清單無效，請重新問一次');
+  let p;
+  try { p = JSON.parse(unb64u(body)); } catch { throw bad('這份清單無效，請重新問一次'); }
+  if (!p || typeof p.n !== 'string' || !Array.isArray(p.t) || !p.t.length || typeof p.id !== 'string') throw bad('這份清單無效，請重新問一次');
+  if (!Number.isFinite(p.e) || now > p.e) throw bad('清單已經過期，請重新問一次');
+  if (usedDrafts.has(p.n)) { const e = new Error('這份清單已經送出過了，請到 Notion 任務庫確認'); e.status = 409; throw e; }
+  if (usedDrafts.size > 500) usedDrafts.clear();
+  usedDrafts.add(p.n);
+  await d.check(env, p.id); // 確認這一則真的是秘書匯報
+  const created = [], failed = [];
+  for (const t of p.t) {
+    if (!t || typeof t.title !== 'string' || !validDate(t.date)) { failed.push({ title: String(t?.title || ''), date: '' }); continue; }
+    try { const r = await d.create(env, t.title, t.date); created.push({ title: t.title, date: t.date, url: r.url || '' }); }
+    catch { failed.push({ title: t.title, date: t.date }); }
+  }
+  const fmt = (x) => x.title + '（' + x.date.slice(5).replace('-', '/') + '）';
+  let summary = created.length ? '已新增 ' + created.length + ' 筆任務：' + created.map(fmt).join('；') : '沒有新增任何任務';
+  if (failed.length) summary += '。另有 ' + failed.length + ' 筆沒新增成功：' + failed.map(fmt).join('；');
+  const question = '確定新增 ' + p.t.length + ' 筆任務';
+  let stored = true;
+  try { await d.append(env, p.id, chatBlocks(question, summary, now)); } catch { stored = false; }
+  return { created, failed, summary, answerSaved: stored };
+}
+
+const realAddDeps = {
+  check: (env, id) => ownBrief(env, id),
+  create: (env, title, date) => createTask(env, title, date),
+  append: (env, id, blocks) => appendBlocks(env, id, blocks),
+};
 
 // ===== 新匯報推播（Claude 在電腦上直接寫進 Notion，不經過後端，所以由後端定時查一次）=====
 // 每次查最新 20 則（依建立時間，新到舊）。第一次查只記下現有的，不補通知。

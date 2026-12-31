@@ -9,7 +9,7 @@ import { slotsOf, publicOutline, fillTemplate } from './templatefill.js';
 import { readSection, saveSectionItems, savePlain, presetOf, resolveExistingImages, sectionRange, summaryBoxes, saveSummaryBox } from './notes.js';
 import { detect, detectSite, fetchInfo, buildPage, CHANNEL, resolveShare } from './video.js';
 import { listCalendar, listOverdue, setTaskDone } from './calendar.js';
-import { listBriefs, markRead, saveReply, chatWithBrief, recentChat, briefReadError } from './brief.js';
+import { listBriefs, markRead, saveReply, chatWithBrief, recentChat, briefReadError, addDraftTasks } from './brief.js';
 import { officeDone } from './office.js';
 import { parseWhen, twIso, taskDate } from './when.js';
 export { taskDate };
@@ -198,6 +198,16 @@ export default {
         // 聊天室的回覆：只存進「我的回覆」，不接 AI
         const body = await readJson(req);
         try { return json(await saveReply(env, body?.id, body?.text), 200, h); }
+        catch (e) { return json({ error: e.message }, e.status || 500, h); }
+      }
+      if (url.pathname === '/api/brief/add' && req.method === 'POST') {
+        // 確定新增聊天室列出的任務（清單由伺服器簽章，只能新增一次）；和聊天共用限流
+        if (env.CHAT_LIMITER) {
+          const { success } = await env.CHAT_LIMITER.limit({ key: sourceKey(req.headers.get('CF-Connecting-IP')) });
+          if (!success) return json({ error: '操作太快了，請一分鐘後再試' }, 429, h);
+        }
+        const body = await readJson(req);
+        try { return json(await addDraftTasks(env, { token: body?.token }), 200, h); }
         catch (e) { return json({ error: e.message }, e.status || 500, h); }
       }
       if (url.pathname === '/api/brief/chat' && req.method === 'GET') {

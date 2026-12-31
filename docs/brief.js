@@ -263,40 +263,103 @@
       });
       box.appendChild(more);
     }
-    col.appendChild(el('p', 'brief-stamp', '秘書 · ' + (it.date || '')));
+    var hm = hmOfBrief(it);
+    col.appendChild(el('p', 'brief-stamp', '秘書 · ' + (it.date || '') + (hm ? ' ' + hm : '')));
     col.appendChild(box);
     row.appendChild(av); row.appendChild(col);
     return row;
   }
-  function bubbleMe(text) {
+  // 使用者的話；hm 是 HH:MM（沒有時間就不顯示，不編造）
+  function bubbleMe(text, hm) {
     var row = el('div', 'brief-row brief-me');
-    row.appendChild(el('div', 'brief-mine', text));
+    var col = el('div', 'brief-col');
+    col.appendChild(el('div', 'brief-mine', text));
+    if (hm) col.appendChild(el('p', 'brief-stamp brief-stamp-me', hm));
+    row.appendChild(col);
     return row;
   }
   // 秘書的回答（或思考中）
-  function bubbleAnswer(text, waiting) {
+  function bubbleAnswer(text, waiting, hm) {
     var row = el('div', 'brief-row');
     var av = el('div', 'brief-av'); var im = el('img'); im.src = 'brief-avatar.png'; im.alt = ''; av.appendChild(im);
     var col = el('div', 'brief-col');
     var box = el('div', 'brief-bot');
     box.appendChild(waiting ? el('p', 'brief-wait', '思考中…') : el('p', 'brief-answer', text));
+    if (hm) col.appendChild(el('p', 'brief-stamp', '秘書 · ' + hm));
     col.appendChild(box);
     row.appendChild(av); row.appendChild(col);
     return row;
   }
 
-  // 最近三天的對話：依日期分段（12/25、12/26…），問、答、提示照順序
-  function renderConversation(list) {
-    var lastDay = '';
-    list.forEach(function (m) {
-      var day = m.time ? m.time.slice(0, 10) : '';
-      if (day && day !== lastDay) { feed.appendChild(el('div', 'brief-day', day.slice(5).replace('-', '/'))); lastDay = day; }
-      if (m.role === 'me') { feed.appendChild(bubbleMe(m.text)); return; }
-      if (m.role === 'notice') { feed.appendChild(el('p', 'brief-notice', m.text)); return; }
-      if (m.role === 'wait') { feed.appendChild(bubbleAnswer('', true)); return; }
-      feed.appendChild(bubbleAnswer(m.text, false));
-      if (m.unsaved) feed.appendChild(el('p', 'brief-notice', '這個回答沒有存到 Notion，重開後看不到'));
+  // 時間工具：key 是「YYYY-MM-DD HH:MM」（台灣時間）；沒有時間的用 00:00 排在當天最前
+  function dayLabel(day) { return day.slice(5).replace('-', '/'); }
+  function hmOf(stamp) { return stamp && stamp.length >= 16 ? stamp.slice(11, 16) : ''; }
+  // 匯報：日期看 date；時分看 created（UTC 轉台灣時間），只有同一天才用得到
+  function hmOfBrief(it) {
+    var t = it.created ? Date.parse(it.created) : NaN;
+    if (isNaN(t)) return '';
+    var s = new Date(t + 8 * 3600 * 1000).toISOString();
+    return s.slice(0, 10) === it.date ? s.slice(11, 16) : '';
+  }
+  function keyOfBrief(it) { return (it.date || '') + ' ' + (hmOfBrief(it) || '00:00'); }
+
+  // 要新增的任務清單（還沒寫入）：按「確定新增」才建立；取消只是不建
+  function bubbleDraft(m) {
+    var row = el('div', 'brief-row');
+    var av = el('div', 'brief-av'); var im = el('img'); im.src = 'brief-avatar.png'; im.alt = ''; av.appendChild(im);
+    var col = el('div', 'brief-col');
+    var box = el('div', 'brief-bot brief-draft');
+    box.appendChild(el('p', 'brief-draft-h', '要新增的任務'));
+    var ul = el('ul', 'brief-list');
+    m.tasks.forEach(function (t) {
+      var li = el('li');
+      li.appendChild(el('b', '', t.title));
+      li.appendChild(document.createTextNode('　' + dayLabel(t.date)));
+      ul.appendChild(li);
     });
+    box.appendChild(ul);
+    if (m.state === 'busy') box.appendChild(el('p', 'brief-wait', '新增中'));
+    else if (m.state === 'ready') {
+      var btns = el('div', 'brief-draft-btns');
+      var ok = el('button', 'brief-draft-ok', '確定新增'); ok.type = 'button';
+      ok.addEventListener('click', function () { confirmDraft(m); });
+      var no = el('button', 'brief-draft-no', '取消'); no.type = 'button';
+      no.addEventListener('click', function () { m.state = 'cancel'; renderFeed(); });
+      btns.appendChild(ok); btns.appendChild(no);
+      box.appendChild(btns);
+    } else box.appendChild(el('p', 'brief-stamp', m.state === 'cancel' ? '已取消，沒有新增' : '已處理'));
+    col.appendChild(box);
+    row.appendChild(av); row.appendChild(col);
+    return row;
+  }
+  // 確定新增：送出中按鈕不能再按；網路斷了可以再按，伺服器會擋重複送出
+  function confirmDraft(m) {
+    if (m.state !== 'ready') return;
+    m.state = 'busy'; renderFeed();
+    call('/api/brief/add', { token: m.token }).then(function (r) {
+      m.state = 'done';
+      convo.push({ role: 'me', text: '確定新增 ' + m.tasks.length + ' 筆任務', time: taipeiStamp() });
+      convo.push({ role: 'bot', text: r.summary || '已處理', time: taipeiStamp() });
+    }, function (err) {
+      if (err.status === 409) {
+        m.state = 'done';
+        convo.push({ role: 'notice', text: err.message });
+      } else {
+        m.state = 'ready';
+        window.alert('還沒有新增成功（' + err.message + '），可以再按一次「確定新增」');
+      }
+    }).then(function () { renderFeed('bottom'); });
+  }
+
+  // 一則問答（問、答、提示照順序）
+  function renderMsg(m) {
+    var hm = hmOf(m.time);
+    if (m.role === 'me') { feed.appendChild(bubbleMe(m.text, hm)); return; }
+    if (m.role === 'notice') { feed.appendChild(el('p', 'brief-notice', m.text)); return; }
+    if (m.role === 'wait') { feed.appendChild(bubbleAnswer('', true)); return; }
+    if (m.role === 'draft') { feed.appendChild(bubbleDraft(m)); return; }
+    feed.appendChild(bubbleAnswer(m.text, false, hm));
+    if (m.unsaved) feed.appendChild(el('p', 'brief-notice', '這個回答沒有存到 Notion，重開後看不到'));
   }
 
   // mode 'bottom'＝捲到最底；沒給＝原本在最底才跟著到最底，往上捲看舊的就不硬拉
@@ -317,13 +380,24 @@
     } else if (!items.length) {
       feed.appendChild(el('div', 'brief-day', refreshing ? '讀取匯報中…' : '目前還沒有匯報'));
     }
-    byDate().forEach(function (it) {
-      feed.appendChild(el('div', 'brief-day', it.date || ''));
-      feed.appendChild(bubbleBot(it));
+    // 匯報和問答混在一起，照時間由舊到新（像一般聊天室）；沒有時間的問答跟著上一則
+    var tl = [];
+    byDate().forEach(function (it) { tl.push({ k: keyOfBrief(it), it: it }); });
+    var waits = [], prevKey = '';
+    if (convoReady) convo.forEach(function (m) {
+      if (m.role === 'wait') { waits.push(m); return; } // 等待泡泡永遠在最下
+      if (m.time) prevKey = m.time;
+      tl.push({ k: prevKey, m: m });
     });
-    feed.appendChild(el('div', 'brief-day', '最近三天的對話'));
+    tl.sort(function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : 0; }); // 同時間保留原順序（匯報在前）
+    var lastDay = '';
+    tl.forEach(function (e) {
+      var day = e.k.split(' ')[0];
+      if (day && day !== lastDay) { feed.appendChild(el('div', 'brief-day', dayLabel(day))); lastDay = day; }
+      if (e.it) feed.appendChild(bubbleBot(e.it)); else renderMsg(e.m);
+    });
     if (!convoReady) feed.appendChild(el('p', 'brief-notice', '讀取對話中…'));
-    else renderConversation(convo);
+    waits.forEach(renderMsg);
     if (mode === 'bottom' || (!mode && wasBottom)) feed.scrollTop = feed.scrollHeight;
     else feed.scrollTop = prevTop;
   }
@@ -393,6 +467,7 @@
     call('/api/brief/chat', { id: target.id, text: text }).then(function (r) {
       log.splice(log.indexOf(wait), 1);
       if (r.answer) log.push({ role: 'bot', text: r.answer, time: taipeiStamp(), unsaved: r.answerSaved === false });
+      if (r.proposal) log.push({ role: 'draft', token: r.proposal.token, tasks: r.proposal.tasks, state: 'ready', time: taipeiStamp() });
       else log.push({ role: 'notice', text: r.notice || 'AI 暫時沒回應，你的問題已記下' });
       if (r.answerSaved === false && !r.answer) log.push({ role: 'notice', text: '這一則沒有存到 Notion，重開後看不到' });
     }).catch(function (err) {
