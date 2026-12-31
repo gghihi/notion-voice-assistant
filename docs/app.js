@@ -1472,20 +1472,30 @@ document.querySelectorAll('.tab').forEach((t) => {
 // 語音輸入：用瀏覽器內建的語音辨識，聲音不經過我們的後端
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
-function bindMic(btn, box) {
+// say：提示要顯示在哪裡（預設是底部的小提示；聊天室等蓋住它的地方要傳自己的提示函式）
+function bindMic(btn, box, say = (t) => msg(t)) {
   const label = btn.textContent;
   btn.onclick = () => {
-    if (!Speech) return msg('這個瀏覽器不支援語音輸入，請改用打字（也可以用鍵盤上的麥克風）');
+    if (!Speech) return say('這個瀏覽器不支援語音輸入，請改用打字（也可以用鍵盤上的麥克風）');
     if (rec) { rec.stop(); return; }
     box = box || $(btn.dataset.for);
     rec = new Speech();
     rec.lang = 'zh-TW'; rec.interimResults = true; rec.continuous = true;
     const before = box.value;
     rec.onresult = (e) => { box.value = before + Array.from(e.results).map((r) => r[0].transcript).join(''); box.dispatchEvent(new Event('input')); };
-    rec.onerror = (e) => msg(e.error === 'not-allowed' ? '請允許使用麥克風' : '語音辨識中斷，可以再按一次');
+    rec.onerror = (e) => say(e.error === 'not-allowed' ? '請允許使用麥克風' : '語音辨識中斷，可以再按一次');
     rec.onend = () => { rec = null; btn.classList.remove('recording'); btn.textContent = label; };
-    rec.start(); btn.classList.add('recording'); btn.textContent = label.length > 2 ? '⏹ 停止' : '⏹'; msg('');
+    rec.start(); btn.classList.add('recording'); btn.textContent = label.length > 2 ? '⏹ 停止' : '⏹'; say('');
   };
+}
+// 立刻停止錄音，而且之後晚到的結果都不再寫進輸入框（給「送出」或關掉聊天室用）
+function stopMic() {
+  if (!rec) return;
+  const r = rec;
+  r.onresult = null; r.onerror = null;
+  const end = r.onend; r.onend = null;
+  if (end) end(); // 還原按鈕、清掉 rec
+  try { r.abort(); } catch (e) { /* 已經停了就算了 */ }
 }
 document.querySelectorAll('.mic').forEach((btn) => bindMic(btn));
 

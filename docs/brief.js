@@ -42,10 +42,19 @@
   var feed = el('main', 'brief-feed');
   var form = el('form', 'brief-composer'); form.autocomplete = 'off';
   var input = el('input'); input.type = 'text'; input.placeholder = '問秘書，或回覆…'; input.setAttribute('aria-label', '問秘書');
+  // 🎤 語音輸入：辨識出的字放進輸入框，不會自動送出（要自己按送出）
+  var mic = el('button', 'brief-mic', '🎤'); mic.type = 'button'; mic.setAttribute('aria-label', '語音輸入');
   var send = el('button', 'brief-send', '➤'); send.type = 'submit'; send.setAttribute('aria-label', '送出');
-  form.appendChild(input); form.appendChild(send);
+  form.appendChild(input); form.appendChild(mic); form.appendChild(send);
   var note = el('p', 'brief-note', '你的訊息會記下來，下次同步時處理；秘書的回答也存在這則匯報下面');
-  room.appendChild(top); room.appendChild(feed); room.appendChild(note); room.appendChild(form);
+  // 語音的提示要放在聊天室裡面（全域的 #msg 會被聊天室蓋住）；沒有提示時整行隱藏
+  var voiceMsg = el('p', 'brief-voice-msg'); voiceMsg.setAttribute('role', 'status'); voiceMsg.hidden = true;
+  function showVoiceMsg(t) { voiceMsg.textContent = t || ''; voiceMsg.hidden = !t; }
+  // 輸入框的字變長時，捲到最右邊看得到最新的字（語音辨識會用程式改字，不會觸發捲動）
+  input.addEventListener('input', function () { input.scrollLeft = input.scrollWidth; });
+  room.appendChild(top); room.appendChild(feed); room.appendChild(note); room.appendChild(voiceMsg); room.appendChild(form);
+  // 語音輸入沿用 app.js 的 bindMic；提示改放聊天室裡面。bindMic 的 rec 是全域的，只有一個錄音
+  bindMic(mic, input, showVoiceMsg);
 
   document.body.appendChild(fab);
   document.body.appendChild(room);
@@ -447,17 +456,18 @@
       markUnreadRead();
     });
   }
-  function closeRoom() { room.hidden = true; }
+  function closeRoom() { stopMic(); room.hidden = true; } // 錄音中關掉聊天室，麥克風要停
   back.addEventListener('click', closeRoom);
 
   form.addEventListener('submit', function (e) {
     e.preventDefault();
+    stopMic(); // 錄音中按送出：先停，之後晚到的辨識結果不會再填回輸入框
     var text = input.value.trim();
     if (!text || busy) return;
     var target = latest();
     if (!target) { window.alert('還沒有可以問的匯報'); return; }
     if (!convoReady) { window.alert('對話還在讀取，稍等一下再問'); return; }
-    busy = true; send.disabled = true;
+    busy = true; send.disabled = true; mic.disabled = true;
     var log = convo;
     var me = { role: 'me', text: text, time: taipeiStamp() };
     var wait = { role: 'wait' };
@@ -476,14 +486,14 @@
       log.splice(log.indexOf(me), 1);
       input.value = text;
       window.alert('沒有送出，請再試一次（' + err.message + '）');
-    }).then(function () { busy = false; send.disabled = false; renderFeed('bottom'); });
+    }).then(function () { busy = false; send.disabled = false; mic.disabled = false; renderFeed('bottom'); });
   });
 
   /* ---------- 登入後才顯示；登出就收起來 ---------- */
   function sync() {
     var on = loggedIn();
     fab.hidden = !on;
-    if (!on) { room.hidden = true; items = []; unread = 0; convo = []; convoReady = false; loadError = ''; staleNote = ''; markedRead = {}; paintBadge(); return; }
+    if (!on) { stopMic(); room.hidden = true; items = []; unread = 0; convo = []; convoReady = false; loadError = ''; staleNote = ''; markedRead = {}; paintBadge(); return; }
     place();
     if (wantBrief) { wantBrief = false; openFromPush(); return; }
     load().then(function () { paintBadge(); place(); });
@@ -499,6 +509,7 @@
   }
   // 從背景回到前景：已登入就重讀，更新未讀數字；聊天室開著就重畫並標已讀
   document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') stopMic(); // 切走 APP 就停麥克風，不留著錄音
     if (document.visibilityState !== 'visible' || !loggedIn()) return;
     load().then(function () {
       if (room.hidden) { paintBadge(); return; }
